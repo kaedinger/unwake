@@ -93,7 +93,7 @@ plugin install https://raw.githubusercontent.com/kaedinger/unwake/channel/unwake
 
 ### Requirements
 
-- Unraid 7.2.0 or newer (tested with 7.3.2)
+- Unraid 7.2.0 or newer (tested with 7.4.1)
 - RAM: about 270 bytes per file and folder name for the tree (1.4 million names: about 380 MB), more during and after a backup - see below
 - Linux 6.9+ for kernel passthrough (Unraid 7.2 has 6.12); without it, file data goes through the daemon
 - No external dependencies - single C++ binary
