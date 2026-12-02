@@ -30,6 +30,7 @@ static void on_wake(int) {}
 static void spawn_locked();
 
 static void worker() {
+    thread_name("uw-req");
     struct fuse_buf fbuf = {};
     std::unique_lock<std::mutex> l(_m);
     for (;;) {

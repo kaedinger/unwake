@@ -347,6 +347,7 @@ static int worker() {
     static constexpr int64_t ARRAY_STOP_CUT_MS = 10000;   // array stop: what still uses a detached one is cut off
     std::atomic<bool> loop_done{false};
     std::thread house([&] {
+        thread_name("uw-house");
         std::string state = "running";
         int64_t detached_at = 0;
         bool aborted = false;

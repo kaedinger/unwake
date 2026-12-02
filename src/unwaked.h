@@ -97,6 +97,9 @@ std::vector<MountInfo> mountinfo();
 long proc_status(const std::string& file, const char* key);   // "Tgid:" etc. of /proc/<pid>/status, 0 if absent
 // Cut a log file down to its newest keep bytes (whole lines), marker first; false: left as it was
 bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker = "");
+// this thread's name in /proc/<pid>/task/<tid>/comm (15 characters at most), so tools like
+// Unspin tell a request thread (uw-req) from a background one; the main thread stays "unwaked"
+void thread_name(const std::string& name);
 void background_priority();   // this thread: idle I/O class, nice 10 (reading disks behind everything else)
 
 // ---------------------------------------------------------------------------

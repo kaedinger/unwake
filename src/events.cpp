@@ -399,6 +399,7 @@ static void handle(const struct fanotify_event_metadata* ev, std::map<std::strin
 }
 
 static void loop() {
+    thread_name("uw-events");
     alignas(struct fanotify_event_metadata) char buf[65536];
     int64_t last_scan = now_ms();
     while (!_stop) {

@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <pthread.h>
 
 Config            g_cfg;
 std::atomic<bool> g_debug{false};
@@ -203,6 +204,10 @@ bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker)
         out << marker << tail;
     }
     return rename(tmp.c_str(), file.c_str()) == 0;
+}
+
+void thread_name(const std::string& name) {
+    pthread_setname_np(pthread_self(), name.substr(0, 15).c_str());
 }
 
 void background_priority() {

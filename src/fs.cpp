@@ -156,6 +156,16 @@ void note_shfs(const char* op, const std::string& rel, const std::string& to, co
     _req_next = (_req_next + 1) % REQ_RING;
 }
 
+// The request on this thread is about to wait on a disk: list it for Unspin now, before the
+// call that waits (note_shfs records it in the ring afterwards, once it's known to have gone
+// that way)
+static void slot_disk(const char* op, const std::string& rel, Mask mask) {
+    if (Slot* s = t_slot.s) {
+        std::lock_guard<std::mutex> l(s->mu);
+        if (s->busy) { s->disk = true; s->note_op = op; s->rel = rel; s->to.clear(); s->mask = mask; }
+    }
+}
+
 static bool is_write(const char* op) {
     static const char* w[] = {"setattr", "mkdir", "rmdir", "unlink", "rename", "create", "mknod", "symlink",
                               "link", "setxattr", "removexattr", "open (write)"};
@@ -1078,6 +1088,8 @@ static void op_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info* fi) {
     if ((flags & O_ACCMODE) == O_RDONLY && !(flags & O_TRUNC)) {
         b = direct_branch(rel);
         if (b >= 0) {
+            slot_disk("open (direct)", rel, bit(b));     // the open can wait for the disk to spin up
+            test_pause("open-direct");
             fd = open((g_branches[b]->root + "/" + rel).c_str(), flags | O_NOFOLLOW);
             if (fd >= 0) g_stats.open_direct++;
         }
@@ -1593,6 +1605,7 @@ void inflight_start() {
     if (_if_thr.joinable()) return;
     _if_stop = false;
     _if_thr = std::thread([] {
+        thread_name("uw-inflight");
         std::string last;
         std::unique_lock<std::mutex> l(_if_mu);
         while (!_if_stop) {

@@ -462,6 +462,7 @@ static void harvest_thread(int b) {
     // idle I/O class: the disk serves everyone else first
     background_priority();
     Branch& br = *g_branches[b];
+    thread_name("uw-harv-" + br.name);
     while (!_h_stop) {
         {
             std::unique_lock<std::mutex> l(_h_mu);

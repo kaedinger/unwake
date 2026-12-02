@@ -227,6 +227,19 @@ printf '%s\n' "$L" | sed 's/^/    /'
 check "a request passed to shfs is listed as such, with no disk" bash -c "printf '%s\n' \"\$1\" | awk -F'\t' '\$3 == \"setxattr\" && \$4 == \"shfs\" && \$5 == \"\" && \$6 == \"/media\"' | grep -q ." _ "$L"
 sleep 1
 check "gone again" test ! -e "$I"
+# a read-only open straight on its disk: listed while the open itself waits (before, only once it was done)
+echo 2500 > "$T/run/test-slow-open-direct"
+"$T/smbd" -I -c 'import sys; open(sys.argv[1], "rb").close()' "$T/mnt/user/media/movies/disk2-only/flag" &
+P=$!
+for _ in $(seq 1 30); do [ -s "$I" ] && break; sleep 0.1; done
+L=$(cat "$I" 2>/dev/null)
+rm -f "$T/run/test-slow-open-direct"; wait $P
+printf '%s\n' "$L" | sed 's/^/    /'
+check "a direct open is listed while it waits, with its disk and path" bash -c "printf '%s\n' \"\$1\" | awk -F'\t' -v d='$T/mnt/disk2' '\$3 == \"open\" && \$4 == \"direct\" && \$5 == d && \$6 == \"/media/movies/disk2-only/flag\"' | grep -q ." _ "$L"
+sleep 1
+check "gone after the open" test ! -e "$I"
+check "the threads are named by role (requests: uw-req, change events: uw-events)" bash -c "grep -qx uw-req /proc/$(worker_pid)/task/*/comm && grep -qx uw-events /proc/$(worker_pid)/task/*/comm"
+check "the process keeps its name" test "$(cat /proc/$(worker_pid)/comm)" = unwaked
 check "counted as an xattr request sent to its disk" test "$(stat_json "d['xattr_direct'] > 0")" = True
 
 say "detection"

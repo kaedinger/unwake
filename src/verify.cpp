@@ -323,6 +323,7 @@ static Outcome check(int b, const std::string& rel, std::vector<std::string>* su
 static void verify_thread(int b) {
     background_priority();
     Branch& br = *g_branches[b];
+    thread_name("uw-vfy-" + br.name);
     VState& s = _st[b];
     std::vector<std::string> stack;
     bool in_pass = false;
