@@ -163,14 +163,15 @@ static void drop_subtree(Entry& e) {
     e.dir.reset();
 }
 
-struct Pending { int b; std::string dir, name; bool xattrs; };   // xattrs: may have changed too
+// xattrs: may have changed too. read: only read (atime) - skipped while the disk sleeps
+struct Pending { int b; std::string dir, name; bool xattrs, read; };
 static std::map<std::string, Pending> _pending;
 static int64_t _pending_since = 0;
 
-static void restat_later(int b, const std::string& dir, const std::string& name, bool xattrs = true) {
+static void restat_later(int b, const std::string& dir, const std::string& name, bool xattrs = true, bool read = false) {
     if (_pending.empty()) _pending_since = now_ms();
-    auto r = _pending.try_emplace(std::to_string(b) + ":" + dir + "/" + name, Pending{b, dir, name, xattrs});
-    if (!r.second) r.first->second.xattrs |= xattrs;
+    auto r = _pending.try_emplace(std::to_string(b) + ":" + dir + "/" + name, Pending{b, dir, name, xattrs, read});
+    if (!r.second) { r.first->second.xattrs |= xattrs; r.first->second.read &= read; }
 }
 
 static void apply_added(int b, const std::string& rel_dir, const std::string& name,
@@ -272,8 +273,10 @@ static void flush_pending() {
     for (auto& kv : todo) {
         auto& p = kv.second;
         // after a read only (atime): a file read from the page cache doesn't need its disk;
-        // re-reading it then could, so not while the disk sleeps (pools are always up)
-        if (!p.xattrs && !g_branches[p.b]->up) continue;
+        // re-reading it then could, so not while the disk sleeps (pools are always up). Not
+        // after a change: the disk is up (disks.ini lags behind by seconds), and a folder whose
+        // names changed would keep its old mtime and ctime
+        if (p.read && !g_branches[p.b]->up) continue;
         std::string abs = g_branches[p.b]->root + (p.dir.empty() ? "" : "/" + p.dir) + "/" + p.name;
         struct stat st;
         if (lstat(abs.c_str(), &st) != 0) continue;    // gone: a delete event follows
@@ -390,7 +393,7 @@ static void handle(const struct fanotify_event_metadata* ev, std::map<std::strin
             apply_removed(b, rel, name, ev->mask & FAN_MOVED_FROM);
     }
     if (ev->mask & (FAN_ATTRIB | FAN_MODIFY)) restat_later(b, rel, name);
-    else if (ev->mask & (FAN_CLOSE_NOWRITE | FAN_CLOSE_WRITE)) restat_later(b, rel, name, false);   // read: atime
+    else if (ev->mask & (FAN_CLOSE_NOWRITE | FAN_CLOSE_WRITE)) restat_later(b, rel, name, false, true);   // read: atime
     // a name came or went: the folder's own mtime and ctime changed, with no event of its own
     if ((ev->mask & (FAN_CREATE | FAN_DELETE | FAN_MOVED_FROM | FAN_MOVED_TO)) && !rel.empty())
         restat_later(b, parent, base, false);
