@@ -289,6 +289,15 @@ check "asleep again: the entries of the earlier sleep are dropped" test "$(cnt "
 check "a busy sleep keeps the first 4096 requests per disk (they explain the spin-up), not the newest" test "$(cnt "\$2 == $P4")/$(cnt "\$2 == $P5")" = "100/3996"
 rm -f "$T/run/test-spundown"; sleep 2.5
 
+say "a folder's times after a name in it is removed while its disk counts as asleep (disks.ini lags the spin-up)"
+DD="$T/mnt/disk2/media/movies/disk2-only"
+echo x > "$DD/to-remove"; sleep 2
+echo disk2 > "$T/run/test-spundown"; sleep 2.5
+rm "$T/mnt/user/media/movies/disk2-only/to-remove"
+sleep 2
+check "the folder's mtime and ctime are the disk's" test "$(stat -c '%.9Y %.9Z' "$T/mnt/user/media/movies/disk2-only")" = "$(stat -c '%.9Y %.9Z' "$DD")"
+rm -f "$T/run/test-spundown"; sleep 2.5
+
 say "detection"
 check "caching stays on with a tmpfs mount below a disk" test "$(stat_json "d['caching']")" = 1
 check "that mount is passed through" grep -q 'Not cached: media/tmpmnt' "$T/unwake.log"
