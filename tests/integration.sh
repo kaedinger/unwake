@@ -277,6 +277,17 @@ N=$(printf '%s\n' "$L" | wc -l)
 "$T/smbd" -I -c 'import os, sys; os.setxattr(sys.argv[1], "user.DOSATTRIB", b"w")' "$T/mnt/user$F"
 sleep 1.2
 check "once the disk is up: nothing new, the entries are kept" test "$(wc -l < "$A" 2>/dev/null)" = "$N"
+echo disk2 > "$T/run/test-spundown"; sleep 2.5
+"$T/smbd" -I -c 'import os, sys
+for i in range(100): os.setxattr(sys.argv[1], "user.DOSATTRIB", b"a")' "$T/mnt/user$F" & P4=$!; wait $P4
+"$T/smbd" -I -c 'import os, sys
+for i in range(4100): os.setxattr(sys.argv[1], "user.DOSATTRIB", b"b")' "$T/mnt/user$F" & P5=$!; wait $P5
+sleep 1.2
+L=$(cat "$A" 2>/dev/null)
+cnt() { printf '%s\n' "$L" | awk -F'\t' "$1" | wc -l; }
+check "asleep again: the entries of the earlier sleep are dropped" test "$(cnt "\$2 == $P1 || \$2 == $P2 || \$2 == $P3")" = 0
+check "a busy sleep keeps the first 4096 requests per disk (they explain the spin-up), not the newest" test "$(cnt "\$2 == $P4")/$(cnt "\$2 == $P5")" = "100/3996"
+rm -f "$T/run/test-spundown"; sleep 2.5
 
 say "detection"
 check "caching stays on with a tmpfs mount below a disk" test "$(stat_json "d['caching']")" = 1

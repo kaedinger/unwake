@@ -1640,10 +1640,12 @@ static std::string inflight_list() {
 //     \t<disk roots, comma-separated>\t<path below /mnt/user>[\t<second path: rename, link>]
 // route as in the inflight list. disks: those asleep when the request was passed on (for shfs:
 // every sleeping disk with the folder). An entry is made when the request is passed on, fast
-// ones too; per disk the newest ASLEEP_PER_DISK are kept, until ASLEEP_KEEP_MS after it is up.
+// ones too; per disk the first ASLEEP_PER_DISK of a sleep are kept (the earliest explain the
+// spin-up; later ones are refused), until ASLEEP_KEEP_MS after it is up. A disk that is seen
+// asleep again drops the entries of its earlier sleep.
 // ---------------------------------------------------------------------------
-static constexpr size_t ASLEEP_PER_DISK = 256;
-static constexpr size_t ASLEEP_MAX = 16384;            // between two writes, whatever happens
+static constexpr size_t ASLEEP_PER_DISK = 4096;
+static constexpr size_t ASLEEP_MAX = 65536;            // all disks together; later ones are refused
 static constexpr int64_t ASLEEP_KEEP_MS = 120000;
 struct Asleep {
     uint64_t unique; pid_t tid; int64_t start, end; const char* op; bool direct; Mask disks;
@@ -1651,6 +1653,7 @@ struct Asleep {
 };
 static std::mutex _as_mu;
 static std::vector<Asleep> _asleep;    // oldest first
+static size_t _as_n[64];               // entries per disk
 static bool _as_changed = false;
 
 static std::string asleep_path() {
@@ -1668,9 +1671,15 @@ static void asleep_put(bool direct, Mask m, const std::string& rel, const std::s
     std::lock_guard<std::mutex> l(_as_mu);
     if (t_asleep) {       // passed on again (open: before and after): one entry, its first path
         for (auto it = _asleep.rbegin(); it != _asleep.rend(); ++it)
-            if (it->unique == t_unique && it->tid == t_caller && it->end == 0) { it->disks |= m; _as_changed = true; return; }
+            if (it->unique == t_unique && it->tid == t_caller && it->end == 0) {
+                for (Mask a = m & ~it->disks; a; a &= a - 1) _as_n[__builtin_ctzll(a)]++;
+                it->disks |= m; _as_changed = true; return;
+            }
     }
-    if (_asleep.size() >= ASLEEP_MAX) _asleep.erase(_asleep.begin());
+    bool room = false;
+    for (Mask a = m; a; a &= a - 1) room |= _as_n[__builtin_ctzll(a)] < ASLEEP_PER_DISK;
+    if (!room || _asleep.size() >= ASLEEP_MAX) return;
+    for (Mask a = m; a; a &= a - 1) _as_n[__builtin_ctzll(a)]++;
     _asleep.push_back({t_unique, t_caller, t_start, 0, t_op, direct, m, rel, to});
     t_asleep = true;
     _as_changed = true;
@@ -1704,27 +1713,34 @@ static std::string asleep_list(bool& changed) {
     static int64_t up_since[64] = {};    // when the disk was seen up; 0: asleep
     auto now = now_ms();
     Mask wanted = 0;                      // asleep, or up for less than ASLEEP_KEEP_MS
+    Mask slept = 0;                       // seen asleep again: entries begun before up_since are old
+    int64_t old_before[64] = {};
     for (size_t i = 0; i < g_branches.size() && i < 64; i++) {
-        if (!g_branches[i]->up) up_since[i] = 0;
-        else if (!up_since[i]) up_since[i] = now;
+        if (!g_branches[i]->up) {
+            if (up_since[i]) { slept |= bit((int)i); old_before[i] = up_since[i]; }
+            up_since[i] = 0;
+        } else if (!up_since[i]) up_since[i] = now;
         if (!up_since[i] || now - up_since[i] < ASLEEP_KEEP_MS) wanted |= bit((int)i);
     }
     std::lock_guard<std::mutex> l(_as_mu);
-    size_t n[64] = {};
-    std::vector<bool> keep(_asleep.size());
-    for (size_t k = _asleep.size(); k-- > 0;) {          // newest first
+    size_t j = 0, n = _asleep.size();
+    for (size_t k = 0; k < n; k++) {
         auto& e = _asleep[k];
-        bool kp = e.end == 0;
-        for (Mask m = e.disks & wanted; m; m &= m - 1) {
-            int d = __builtin_ctzll(m);
-            if (n[d] < ASLEEP_PER_DISK) { n[d]++; kp = true; }
+        if (e.end) {
+            for (Mask m = e.disks & slept; m; m &= m - 1) {
+                int d = __builtin_ctzll(m);
+                if (e.start < old_before[d]) e.disks &= ~bit(d);
+            }
+            if (!(e.disks & wanted)) e.disks = 0;
         }
-        keep[k] = kp;
+        if (!e.disks && e.end) continue;
+        if (j != k) _asleep[j] = std::move(e);
+        j++;
     }
-    size_t j = 0;
-    for (size_t k = 0; k < _asleep.size(); k++)
-        if (keep[k]) { if (j != k) _asleep[j] = std::move(_asleep[k]); j++; }
-    if (j != _asleep.size()) { _asleep.resize(j); _as_changed = true; }
+    if (j != n) { _asleep.resize(j); _as_changed = true; }
+    std::fill(std::begin(_as_n), std::end(_as_n), 0);
+    for (auto& e : _asleep)
+        for (Mask m = e.disks; m; m &= m - 1) _as_n[__builtin_ctzll(m)]++;
     changed = _as_changed;
     _as_changed = false;
     if (!changed) return {};
