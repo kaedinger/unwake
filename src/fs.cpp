@@ -76,6 +76,19 @@ static Slot* my_slot() {
     return nullptr;
 }
 
+// The request on this thread, for the list of requests that reached a sleeping disk (asleep_*)
+static thread_local uint64_t t_unique = 0;        // its FUSE request ID (fuse_in_header.unique)
+static thread_local const char* t_op = nullptr;   // FUSE op, as Unspin names it
+static thread_local int64_t t_start = 0;          // epoch ms
+static thread_local bool t_asleep = false;        // it has an entry in that list
+static Mask down_disks();
+static void asleep_note(const char* note_op, Mask mask, const std::string& rel, const std::string& to);
+static void asleep_file(fuse_ino_t ino, Mask disks);
+static void asleep_done();
+static Mask fi_disks(struct fuse_file_info* fi, fuse_ino_t& ino);
+template <typename T> static Mask arg_disks(T, fuse_ino_t&) { return 0; }
+static Mask arg_disks(struct fuse_file_info* fi, fuse_ino_t& ino) { return fi_disks(fi, ino); }
+
 [[maybe_unused]] static fuse_ino_t first_ino() { return 0; }
 template <typename T, typename... R> static fuse_ino_t first_ino(T t, R...) {
     if constexpr (std::is_same_v<T, fuse_ino_t>) return t;
@@ -89,15 +102,24 @@ struct Caller<F> {
     static inline bool on_file = false;        // works on an open file: always reaches a disk
     static void call(fuse_req_t req, A... a) {
         t_caller = fuse_req_ctx(req)->pid;
+        t_unique = fuse_req_unique(req); t_op = op; t_start = now_ms(); t_asleep = false;
         Slot* s = op ? my_slot() : nullptr;
         if (s) {
             std::lock_guard<std::mutex> l(s->mu);
-            s->busy = true; s->disk = on_file; s->tid = t_caller; s->start = now_ms();
+            s->busy = true; s->disk = on_file; s->tid = t_caller; s->start = t_start;
             s->op = op; s->note_op = nullptr; s->ino = first_ino(a...);
             s->rel.clear(); s->to.clear(); s->mask = 0;
         }
+        if (on_file && op && down_disks()) {    // an open file's request reaches the disk it's on
+            fuse_ino_t fino = 0;
+            Mask m = 0;
+            ((m |= arg_disks(a, fino)), ...);
+            if (m) asleep_file(fino, m);
+        }
         F(req, a...);
         if (s) { std::lock_guard<std::mutex> l(s->mu); s->busy = false; }
+        if (t_asleep) asleep_done();
+        t_op = nullptr;
     }
 };
 
@@ -149,6 +171,7 @@ void note_shfs(const char* op, const std::string& rel, const std::string& to, co
         std::lock_guard<std::mutex> l(s->mu);
         if (s->busy) { s->disk = true; s->note_op = op; s->rel = rel; s->to = to; s->mask = mask; }
     }
+    asleep_note(op, mask, rel, to);
     std::lock_guard<std::mutex> l(_req_mu);
     ShfsReq r{now_ms(), op, rel, to, note, mask, std::move(who)};
     if (_reqs.size() < REQ_RING) _reqs.push_back(std::move(r));
@@ -164,6 +187,7 @@ static void slot_disk(const char* op, const std::string& rel, Mask mask) {
         std::lock_guard<std::mutex> l(s->mu);
         if (s->busy) { s->disk = true; s->note_op = op; s->rel = rel; s->to.clear(); s->mask = mask; }
     }
+    asleep_note(op, mask, rel, {});
 }
 
 static bool is_write(const char* op) {
@@ -783,6 +807,7 @@ struct Handle {
     int  backing_id = 0;
     bool write = false;
     fuse_ino_t ino = 0;
+    std::atomic<Mask> disks{0};   // the disks holding the file, once asked for (fi_disks)
 };
 
 // fi->fh is an id into these tables, not a pointer: after an in-place upgrade the
@@ -1027,6 +1052,20 @@ static int direct_branch(const std::string& rel) {
         if (!tree_known_on(d, b)) return -1;     // might hold it, and come first
     }
     return -1;
+}
+
+// The disks an open file's requests (read, write, flush, ...) can reach: those holding its name
+static Mask fi_disks(struct fuse_file_info* fi, fuse_ino_t& ino) {
+    Handle* h = fh_get(_handles, fi);
+    if (!h) return 0;
+    ino = h->ino;
+    Mask m = h->disks;
+    if (!m) {
+        std::string rel;
+        if (h->ino == FUSE_ROOT_ID || path_of(h->ino, rel)) m = disks_of_dir(rel);
+        h->disks = m;
+    }
+    return m;
 }
 
 static void opened(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info* fi, int fd, bool create,
@@ -1556,15 +1595,6 @@ static std::string inflight_path() {
     return g_cfg.branch_args.empty() ? std::string("/var/run/unwaked.inflight") : g_cfg.run_dir + "/unwaked.inflight";
 }
 
-// ours: the file names this process (a newer unwaked may own it after a hand-over)
-static void inflight_remove() {
-    auto p = inflight_path();
-    std::ifstream f(p);
-    std::string tag, ver;
-    long pid = 0;
-    if (f >> tag >> ver >> pid && pid == (long)getpid()) unlink(p.c_str());
-}
-
 static std::string inflight_list() {
     struct W { pid_t tid; int64_t start; const char* op; const char* note_op; fuse_ino_t ino; std::string rel, to; Mask mask; };
     std::vector<W> v;
@@ -1600,6 +1630,151 @@ static std::string inflight_list() {
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// The requests that reached a sleeping disk, by FUSE request ID, for Unspin: its spin-up trace
+// (kernel events fuse_request_send/_end, block_bio_queue) names the request whose I/O woke a
+// disk by connection and ID ("req"), this list gives its path. <asleep_path()>, written at
+// most every 500 ms while it changes, gone when empty. Format:
+//   unwake-asleep 1 <pid>
+//   <request ID>\t<caller tid>\t<start, epoch ms>\t<end, epoch ms; 0 while running>\t<op>\t<route>
+//     \t<disk roots, comma-separated>\t<path below /mnt/user>[\t<second path: rename, link>]
+// route as in the inflight list. disks: those asleep when the request was passed on (for shfs:
+// every sleeping disk with the folder). An entry is made when the request is passed on, fast
+// ones too; per disk the first ASLEEP_PER_DISK of a sleep are kept (the earliest explain the
+// spin-up; later ones are refused), until ASLEEP_KEEP_MS after it is up. A disk that is seen
+// asleep again drops the entries of its earlier sleep.
+// ---------------------------------------------------------------------------
+static constexpr size_t ASLEEP_PER_DISK = 4096;
+static constexpr size_t ASLEEP_MAX = 65536;            // all disks together; later ones are refused
+static constexpr int64_t ASLEEP_KEEP_MS = 120000;
+struct Asleep {
+    uint64_t unique; pid_t tid; int64_t start, end; const char* op; bool direct; Mask disks;
+    std::string rel, to;
+};
+static std::mutex _as_mu;
+static std::vector<Asleep> _asleep;    // oldest first
+static size_t _as_n[64];               // entries per disk
+static bool _as_changed = false;
+
+static std::string asleep_path() {
+    return g_cfg.branch_args.empty() ? std::string("/var/run/unwaked.asleep") : g_cfg.run_dir + "/unwaked.asleep";
+}
+
+static Mask down_disks() {
+    Mask m = 0;
+    for (size_t i = 0; i < g_branches.size() && i < 64; i++)
+        if (!g_branches[i]->up) m |= bit((int)i);
+    return m;
+}
+
+static void asleep_put(bool direct, Mask m, const std::string& rel, const std::string& to) {
+    std::lock_guard<std::mutex> l(_as_mu);
+    if (t_asleep) {       // passed on again (open: before and after): one entry, its first path
+        for (auto it = _asleep.rbegin(); it != _asleep.rend(); ++it)
+            if (it->unique == t_unique && it->tid == t_caller && it->end == 0) {
+                for (Mask a = m & ~it->disks; a; a &= a - 1) _as_n[__builtin_ctzll(a)]++;
+                it->disks |= m; _as_changed = true; return;
+            }
+    }
+    bool room = false;
+    for (Mask a = m; a; a &= a - 1) room |= _as_n[__builtin_ctzll(a)] < ASLEEP_PER_DISK;
+    if (!room || _asleep.size() >= ASLEEP_MAX) return;
+    for (Mask a = m; a; a &= a - 1) _as_n[__builtin_ctzll(a)]++;
+    _asleep.push_back({t_unique, t_caller, t_start, 0, t_op, direct, m, rel, to});
+    t_asleep = true;
+    _as_changed = true;
+}
+
+// note_shfs, slot_disk: mask set - sent straight to that disk; 0 - to shfs
+static void asleep_note(const char* note_op, Mask mask, const std::string& rel, const std::string& to) {
+    if (!t_unique || !t_op) return;
+    Mask down = down_disks();
+    if (!down) return;
+    Mask m = (mask ? mask : shfs_disks(note_op, rel, to)) & down;
+    if (m) asleep_put(mask != 0, m, rel, to);
+}
+
+static void asleep_file(fuse_ino_t ino, Mask disks) {
+    Mask m = disks & down_disks();
+    std::string rel;
+    if (m && (ino == FUSE_ROOT_ID || path_of(ino, rel))) asleep_put(true, m, rel, {});
+}
+
+static void asleep_done() {
+    auto now = now_ms();
+    std::lock_guard<std::mutex> l(_as_mu);
+    for (auto it = _asleep.rbegin(); it != _asleep.rend(); ++it)
+        if (it->unique == t_unique && it->tid == t_caller && it->end == 0) { it->end = std::max(now, it->start); _as_changed = true; break; }
+    t_asleep = false;
+}
+
+// Drops what is no longer wanted; the file's body, or "" if unchanged since the last call
+static std::string asleep_list(bool& changed) {
+    static int64_t up_since[64] = {};    // when the disk was seen up; 0: asleep
+    auto now = now_ms();
+    Mask wanted = 0;                      // asleep, or up for less than ASLEEP_KEEP_MS
+    Mask slept = 0;                       // seen asleep again: entries begun before up_since are old
+    int64_t old_before[64] = {};
+    for (size_t i = 0; i < g_branches.size() && i < 64; i++) {
+        if (!g_branches[i]->up) {
+            if (up_since[i]) { slept |= bit((int)i); old_before[i] = up_since[i]; }
+            up_since[i] = 0;
+        } else if (!up_since[i]) up_since[i] = now;
+        if (!up_since[i] || now - up_since[i] < ASLEEP_KEEP_MS) wanted |= bit((int)i);
+    }
+    std::lock_guard<std::mutex> l(_as_mu);
+    size_t j = 0, n = _asleep.size();
+    for (size_t k = 0; k < n; k++) {
+        auto& e = _asleep[k];
+        if (e.end) {
+            for (Mask m = e.disks & slept; m; m &= m - 1) {
+                int d = __builtin_ctzll(m);
+                if (e.start < old_before[d]) e.disks &= ~bit(d);
+            }
+            if (!(e.disks & wanted)) e.disks = 0;
+        }
+        if (!e.disks && e.end) continue;
+        if (j != k) _asleep[j] = std::move(e);
+        j++;
+    }
+    if (j != n) { _asleep.resize(j); _as_changed = true; }
+    std::fill(std::begin(_as_n), std::end(_as_n), 0);
+    for (auto& e : _asleep)
+        for (Mask m = e.disks; m; m &= m - 1) _as_n[__builtin_ctzll(m)]++;
+    changed = _as_changed;
+    _as_changed = false;
+    if (!changed) return {};
+    auto clean = [](std::string p) { for (auto& c : p) if (c == '\n' || c == '\r' || c == '\t') c = ' '; return p; };
+    std::string out;
+    for (auto& e : _asleep) {
+        std::string disks;
+        for (Mask m = e.disks; m; m &= m - 1) {
+            size_t b = (size_t)__builtin_ctzll(m);
+            if (b < g_branches.size()) disks += (disks.empty() ? "" : ",") + g_branches[b]->root;
+        }
+        out += std::to_string(e.unique) + "\t" + std::to_string(e.tid) + "\t" + std::to_string(e.start) + "\t" +
+               std::to_string(e.end) + "\t" + e.op + "\t" + (e.direct ? "direct" : "shfs") + "\t" + disks + "\t" +
+               clean("/" + e.rel) + (e.to.empty() ? "" : "\t" + clean("/" + e.to)) + "\n";
+    }
+    return out;
+}
+
+// ours: the file names this process (a newer unwaked may own it after a hand-over)
+static void run_file_remove(const std::string& p) {
+    std::ifstream f(p);
+    std::string tag, ver;
+    long pid = 0;
+    if (f >> tag >> ver >> pid && pid == (long)getpid()) unlink(p.c_str());
+}
+
+// whole or not at all for a reader; removed when empty
+static void run_file_write(const std::string& p, const char* tag, const std::string& body) {
+    if (body.empty()) return run_file_remove(p);
+    auto tmp = p + ".tmp." + std::to_string(getpid());
+    { std::ofstream o(tmp, std::ios::trunc); o << tag << " 1 " << getpid() << "\n" << body; }
+    if (rename(tmp.c_str(), p.c_str()) != 0) unlink(tmp.c_str());
+}
+
 void inflight_start() {
     std::lock_guard<std::mutex> l(_if_mu);
     if (_if_thr.joinable()) return;
@@ -1607,6 +1782,7 @@ void inflight_start() {
     _if_thr = std::thread([] {
         thread_name("uw-inflight");
         std::string last;
+        bool listed = false;              // the asleep file is ours and there
         std::unique_lock<std::mutex> l(_if_mu);
         while (!_if_stop) {
             _if_cv.wait_for(l, std::chrono::milliseconds(500));
@@ -1614,18 +1790,17 @@ void inflight_start() {
             l.unlock();
             auto body = inflight_list();
             if (body != last) {
-                if (body.empty()) inflight_remove();
-                else {   // whole or not at all for a reader
-                    auto p = inflight_path(), tmp = p + ".tmp." + std::to_string(getpid());
-                    { std::ofstream o(tmp, std::ios::trunc); o << "unwake-inflight 1 " << getpid() << "\n" << body; }
-                    if (rename(tmp.c_str(), p.c_str()) != 0) unlink(tmp.c_str());
-                }
+                run_file_write(inflight_path(), "unwake-inflight", body);
                 last = body;
             }
+            bool changed;
+            auto asleep = asleep_list(changed);
+            if (changed) { run_file_write(asleep_path(), "unwake-asleep", asleep); listed = !asleep.empty(); }
             l.lock();
         }
         l.unlock();
-        if (!last.empty()) inflight_remove();
+        if (!last.empty()) run_file_remove(inflight_path());
+        if (listed) run_file_remove(asleep_path());
     });
 }
 

@@ -27,10 +27,10 @@ SRC := $(wildcard src/*.cpp)
 
 all: build-daemon package
 
-# downloads, patches (patches/: in-place upgrade) and builds libfuse into build/libfuse3
-# (needs meson and ninja). A patch change needs `rm -rf build/libfuse3` to take effect.
+# downloads, patches (patches/: in-place upgrade, request IDs) and builds libfuse into build/libfuse3
+# (needs meson and ninja). The check below looks for the newest patch's symbol.
 libfuse:
-	@if grep -q fuse_session_handover_import "$(LIBFUSE_PREFIX)/include/fuse3/fuse_lowlevel.h" 2>/dev/null; then echo "✓ libfuse $(LIBFUSE_VER) present"; else \
+	@if grep -q fuse_req_unique "$(LIBFUSE_PREFIX)/include/fuse3/fuse_lowlevel.h" 2>/dev/null; then echo "✓ libfuse $(LIBFUSE_VER) present"; else \
 	  set -e; mkdir -p build; cd build; \
 	  curl -fsSL -o fuse.tar.gz https://github.com/libfuse/libfuse/releases/download/fuse-$(LIBFUSE_VER)/fuse-$(LIBFUSE_VER).tar.gz; \
 	  rm -rf fuse-$(LIBFUSE_VER); tar xzf fuse.tar.gz; cd fuse-$(LIBFUSE_VER); \

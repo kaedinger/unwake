@@ -20,6 +20,11 @@
 >
 
 <CHANGES>
+### next
+- feat: lists the requests that reached a sleeping disk by their FUSE request ID, so Unspin can name exactly which request woke it
+- fix: a file opened straight on its disk is listed for Unspin while the open waits for the disk
+- fix: the release version in the channel switch confirmation is escaped
+
 ### 2026.11.28.59414-beta
 - feat: lists requests waiting for a disk, so Unspin can name who spun it up
 - feat: Samba's attributes on a folder or file that only one disk holds are set and read on that disk, so shfs no longer wakes the other disks looking it up
