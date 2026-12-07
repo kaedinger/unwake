@@ -1,0 +1,31 @@
+diff -ru a/include/fuse_lowlevel.h b/include/fuse_lowlevel.h
+--- a/include/fuse_lowlevel.h
++++ b/include/fuse_lowlevel.h
+@@ -1918,6 +1918,12 @@
+  */
+ const struct fuse_ctx *fuse_req_ctx(fuse_req_t req);
+ 
++/*
++ * Unwake: the request's ID (fuse_in_header.unique), as the kernel's FUSE trace
++ * events print it ("req")
++ */
++uint64_t fuse_req_unique(fuse_req_t req);
++
+ /**
+  * Get the current supplementary group IDs for the specified request
+  *
+diff -ru a/lib/fuse_lowlevel.c b/lib/fuse_lowlevel.c
+--- a/lib/fuse_lowlevel.c
++++ b/lib/fuse_lowlevel.c
+@@ -2720,6 +2720,11 @@
+ 	return &req->ctx;
+ }
+ 
++uint64_t fuse_req_unique(fuse_req_t req)
++{
++	return req->unique;
++}
++
+ void fuse_req_interrupt_func(fuse_req_t req, fuse_interrupt_func_t func,
+ 			     void *data)
+ {

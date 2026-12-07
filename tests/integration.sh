@@ -242,6 +242,42 @@ check "the threads are named by role (requests: uw-req, change events: uw-events
 check "the process keeps its name" test "$(cat /proc/$(worker_pid)/comm)" = unwaked
 check "counted as an xattr request sent to its disk" test "$(stat_json "d['xattr_direct'] > 0")" = True
 
+say "requests that reached a sleeping disk: listed by FUSE request ID for Unspin"
+A="$T/run/unwaked.asleep"
+F="/media/movies/disk2-only/flag"
+check "no such list while every disk is up" test ! -e "$A"
+echo disk2 > "$T/run/test-spundown"; sleep 2.5
+TR=/sys/kernel/tracing; [ -d "$TR/events/fuse/fuse_request_send" ] || TR=
+if [ -n "$TR" ]; then echo > "$TR/trace"; echo 1 > "$TR/events/fuse/fuse_request_send/enable"; fi
+"$T/smbd" -I -c 'import os, sys; os.setxattr(sys.argv[1], "user.DOSATTRIB", b"y")' "$T/mnt/user$F" & P1=$!; wait $P1
+"$T/smbd" -I -c 'import sys; f = open(sys.argv[1], "rb"); f.read(); f.close()' "$T/mnt/user$F" & P2=$!; wait $P2
+"$T/smbd" -I -c 'import os, sys; os.setxattr(sys.argv[1], "user.unwaketest", b"x")' "$T/mnt/user/media" & P3=$!; wait $P3
+setfattr -n user.DOSATTRIB -v z "$T/mnt/user/media/movies/disk1-only" 2>/dev/null     # disk1 is up: not listed
+if [ -n "$TR" ]; then echo 0 > "$TR/events/fuse/fuse_request_send/enable"; KT=$(cat "$TR/trace"); fi
+setfattr -x user.unwaketest "$T/mnt/user/media" 2>/dev/null
+sleep 1.2
+L=$(cat "$A" 2>/dev/null)
+printf '%s\n' "$L" | sed 's/^/    /'
+row() { printf '%s\n' "$L" | awk -F'\t' "$1" | head -1; }
+check "the header names this unwaked" test "$(printf '%s\n' "$L" | head -1)" = "unwake-asleep 1 $(worker_pid)"
+check "a fast setxattr straight to the sleeping disk: ID, caller, times, disk, path" test -n "$(row "\$2 == $P1 && \$1 ~ /^[0-9]+\$/ && \$1 > 0 && \$3 ~ /^[0-9]{13}\$/ && \$4 >= \$3 && \$5 == \"setxattr\" && \$6 == \"direct\" && \$7 == \"$T/mnt/disk2\" && \$8 == \"$F\"")"
+check "the open of a file on it" test -n "$(row "\$2 == $P2 && \$5 == \"open\" && \$6 == \"direct\" && \$7 == \"$T/mnt/disk2\" && \$8 == \"$F\"")"
+check "a read of an open file on it (smbd's reads come through unwaked)" test -n "$(row "\$2 == $P2 && \$5 == \"read\" && \$6 == \"direct\" && \$7 == \"$T/mnt/disk2\" && \$8 == \"$F\"")"
+check "a request to shfs names only the sleeping disks with the folder" test -n "$(row "\$2 == $P3 && \$5 == \"setxattr\" && \$6 == \"shfs\" && \$7 == \"$T/mnt/disk2\" && \$8 == \"/media\"")"
+check "nothing for a disk that is up" test -z "$(row '$8 ~ /disk1-only/')"
+check "each request listed once" test "$(printf '%s\n' "$L" | tail -n +2 | cut -f1 | sort | uniq -d | wc -l)" = 0
+if [ -n "$TR" ]; then
+    R=$(row "\$2 == $P1" | cut -f1)
+    check "the ID is the kernel's (fuse_request_send req)" bash -c "printf '%s\n' \"\$1\" | grep -E 'smbd-$P1 .*fuse_request_send:.* req $R ' | grep -q ." _ "$KT"
+else
+    echo "  (no fuse trace events in this kernel: the ID isn't compared with the kernel's)"
+fi
+rm -f "$T/run/test-spundown"; sleep 2.5
+N=$(printf '%s\n' "$L" | wc -l)
+"$T/smbd" -I -c 'import os, sys; os.setxattr(sys.argv[1], "user.DOSATTRIB", b"w")' "$T/mnt/user$F"
+sleep 1.2
+check "once the disk is up: nothing new, the entries are kept" test "$(wc -l < "$A" 2>/dev/null)" = "$N"
+
 say "detection"
 check "caching stays on with a tmpfs mount below a disk" test "$(stat_json "d['caching']")" = 1
 check "that mount is passed through" grep -q 'Not cached: media/tmpmnt' "$T/unwake.log"
