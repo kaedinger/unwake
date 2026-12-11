@@ -98,7 +98,9 @@ long proc_status(const std::string& file, const char* key);   // "Tgid:" etc. of
 // Cut a log file down to its newest keep bytes (whole lines), marker first; false: left as it was
 bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker = "");
 // this thread's name in /proc/<pid>/task/<tid>/comm (15 characters at most), so tools like
-// Unspin tell a request thread (uw-req) from a background one; the main thread stays "unwaked"
+// Unspin tell a request thread (uw-req) from a background one; the main thread stays "unwaked".
+// Unspin's spin-up trace relies on these: process "unwaked", request threads "uw-req", every
+// background thread "uw-..." - tell Unspin before changing them
 void thread_name(const std::string& name);
 void background_priority();   // this thread: idle I/O class, nice 10 (reading disks behind everything else)
 
@@ -313,8 +315,9 @@ void note_shfs(const char* op, const std::string& rel, const std::string& to = {
 std::vector<std::string> shfs_for(int b, size_t max, size_t& total, size_t& holding);
 // the last requests passed to shfs for names in dir (of the last 512 requests, any age)
 std::vector<std::string> shfs_recent(const std::string& dir, size_t max);
-// the requests waiting 1 s or more for a disk, in /var/run/unwaked.inflight for Unspin; those
-// that reached a sleeping disk, by FUSE request ID, in /var/run/unwaked.asleep
+// the requests waiting 1 s or more for a disk, in /var/run/unwaked.inflight for Unspin (only its
+// pre-trace stable reads it; dropping it waits for Florian's word); those that reached a sleeping
+// disk, by FUSE request ID, in /var/run/unwaked.asleep (Unspin's trace reads it; keep format 1)
 // (who sent them, what, which disk); stop removes the files if they are ours
 void inflight_start();
 void inflight_stop();
