@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
   <!ENTITY name       "unwake">
   <!ENTITY author     "kaedinger">
-  <!ENTITY version   "2026.11.28.59414-beta">
+  <!ENTITY version   "2026.12.11.44468-beta">
   <!ENTITY launch     "Utilities/Unwake">
   <!ENTITY releaseURL "https://github.com/kaedinger/unwake/releases/latest/download">
   <!ENTITY pluginURL  "&releaseURL;/unwake.plg">
@@ -20,7 +20,7 @@
 >
 
 <CHANGES>
-### next
+### 2026.12.11.44468-beta
 - feat: lists the requests that reached a sleeping disk by their FUSE request ID, so Unspin can name exactly which request woke it
 - fix: a file opened straight on its disk is listed for Unspin while the open waits for the disk
 - fix: the release version in the channel switch confirmation is escaped
