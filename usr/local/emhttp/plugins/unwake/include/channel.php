@@ -42,11 +42,6 @@ if ($action === 'versions') {
         'stable'    => channel_latest('stable', $refresh),
         'beta'      => channel_latest('beta', $refresh),
     ]);
-} elseif ($action === 'check' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    // after a switch or update: Unraid's update check follows the new pluginURL right away
-    exec('/usr/local/sbin/plugin check unwake.plg >/dev/null 2>&1');
-    array_map('unlink', glob(UNWAKE_CH_CACHE . '/*.plg') ?: []);
-    echo json_encode(['ok' => true]);
 } else {
     http_response_code(400);
     echo json_encode(['error' => 'unknown action']);

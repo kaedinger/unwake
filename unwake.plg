@@ -20,6 +20,9 @@
 >
 
 <CHANGES>
+### next
+- ui: the channel switch installs nothing itself (Community Applications review): Switch shows how to install the other channel on the Plugins page, with the URL ready to copy, and opens its Install Plugin tab; Update opens the Plugins page
+
 ### 2026.12.13.75009
 - feat: lists the requests waiting for a disk and those that reached a sleeping disk, so Unspin can name exactly which program and request spun it up
 - feat: Samba's attributes on a folder or file that only one disk holds are set and read on that disk, so shfs no longer wakes the other disks looking it up

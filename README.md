@@ -112,14 +112,20 @@ Unwake replaces Dynamix Cache Directories: turn that off under *Settings → Fol
 
 ### Stable and beta channel
 
-New features come out as betas first. The switch at the bottom right of the settings page shows the newest version on each channel and switches between them; from then on, the Plugins page offers updates from that channel. Every stable fix reaches the beta channel too. Settings stay across a switch; going back to stable drops those that only exist in the beta.
+New features come out as betas first; every stable fix reaches the beta channel too. The switch at the bottom right of the settings page shows the newest version on each channel. Unwake doesn't install anything itself: you switch on the Plugins page, tab *Install Plugin*, with the channel's URL.
+
+- **To beta:** `https://raw.githubusercontent.com/kaedinger/unwake/channel/unwake.plg`
+- **Back to stable:** `https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg`. Tick *Force Install* if your beta is newer than the stable release or the same version (it usually is).
+
+The settings page's *Switch* button shows this with the URL ready to copy, and opens that tab. From then on, the Plugins page offers updates from that channel. Settings stay across a switch; going back to stable drops those that only exist in the beta.
 
 On the beta channel, Community Applications doesn't list Unwake under *Installed Apps*, and Fix Common Problems warns that it's *not known to Community Applications*: CA only knows the stable version. Both are harmless; manage Unwake on the Plugins page.
 
-To install the beta directly:
+On the command line (`forced` installs the same or an older version):
 
 ```bash
 plugin install https://raw.githubusercontent.com/kaedinger/unwake/channel/unwake.plg
+plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg forced
 ```
 
 ---

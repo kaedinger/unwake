@@ -348,9 +348,12 @@ if ($us_installed || $us_hint):
 <link type="text/css" rel="stylesheet" href="<?autov('/webGui/styles/jquery.switchbutton.css')?>">
 <script src="<?autov('/webGui/javascript/jquery.switchbutton.js')?>"></script>
 <script>
-// Release channel switch: STABLE vX (i) [switch] BETA vY (i) [Switch/Update] - as in Unspin
+// Release channel switch: STABLE vX (i) [switch] BETA vY (i) [Switch/Update] - as in Unspin.
+// It installs nothing itself (CA review, issue #2): Switch tells how to install the other channel on the
+// Plugins page (Install Plugin tab), Update opens the Plugins page, where Unraid offers the update.
 (function () {
   var CH  = '/plugins/unwake/include/channel.php';
+  var DOC = <?= json_encode(UNWAKE_REPO . '#stable-and-beta-channel') ?>;
   var ins = <?= json_encode($installed) ?>;
   var dat = null;
   var sw  = $('#uw-ch-switch'), go = $('#uw-ch-go');
@@ -363,53 +366,76 @@ if ($us_installed || $us_hint):
     var info = (dat && dat[ch])
       ? " <i class='fa fa-info-circle fa-fw blue-text' title='Release Notes' onclick=\"event.stopPropagation();openChanges('showchanges " + dat[ch].notes + "','Release Notes')\"></i>"
       : '';
-    return name + " <span class='uw-ch-v" + (newer(ch) ? " red-text" : "") + "'>v" + $('<i>').text(v).html() + "</span>" + info;
+    return name + " <span class='uw-ch-v" + (newer(ch) ? " red-text" : "") + "'>v" + esc(v) + "</span>" + info;
   }
   function target() { return sw.is(':checked') ? 'beta' : 'stable'; }
   function render() {
     sw.switchButton('option', 'off_label', label('STABLE', 'stable'));
     sw.switchButton('option', 'on_label',  label('BETA', 'beta'));
     var t = target(), own = t === ins.channel, upd = own && newer(t);
-    go.text(upd ? 'Update' : 'Switch').prop('disabled', !dat || !dat[t] || (own && !upd));
+    go.text(upd ? 'Update' : 'Switch').prop('disabled', !dat || !dat[t] || (own && !upd))
+      .attr('title', upd ? 'Opens the Plugins page, where Unraid offers the update' : '');
   }
   function load(refresh) {
     $.get(CH, { action: 'versions', refresh: refresh ? 1 : 0 }, function (d) {
       dat = d; ins = d.installed; render();
     }, 'json').fail(function () { dat = null; render(); });
   }
+  // Unraid's tabbed pages open the tab named in the 'one' cookie (path /); Install Plugin is the Plugins page's 2nd tab
+  function plugins(tab) { $.cookie('one', tab); location.href = '/Plugins'; }
+  // copy to the clipboard; execCommand also works over plain http, navigator.clipboard only over https
+  function copy(text) {
+    var ta = $('<textarea readonly>').val(text).css({ position: 'fixed', top: 0, left: 0, opacity: 0 }).appendTo('body');
+    ta[0].select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    if (!ok && navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text); ok = true; }
+    return ok;
+  }
+  window.uwChannelCopy = function (el) {
+    var ok = copy(dat[target()].url);
+    $(el).html(ok ? "<i class='fa fa-check'></i> Copied" : "Select the URL and copy it");
+    return false;
+  };
   function note(t) {
-    var s = dat.stable.version, b = dat.beta.version;
+    var s = dat.stable.version, b = dat.beta.version, v = t === 'beta' ? b : s;
+    var how = "Unwake doesn't install other versions itself. Install <b>v" + esc(v) + "</b> on the Plugins page, " +
+      "tab <i>Install Plugin</i>, with this URL:<br>" +
+      "<code style='user-select:all;word-break:break-all'>" + esc(dat[t].url) + "</code><br>" +
+      "<a href='#' onclick='return uwChannelCopy(this)'><i class='fa fa-clipboard'></i> Copy URL</a><br><br>";
+    var more = "<a href='" + DOC + "' target='_blank' rel='noopener'>More in the README</a>";
     if (t === 'beta') {
-      return "This installs <b>v" + esc(b) + "</b> now.<br><br>" +
-        "From now on, the Plugins page offers you beta versions as updates. " +
-        "Betas get new features first, but are tested less than stable releases.<br><br>" +
-        "Your settings stay as they are. You can switch back here at any time.";
+      return how +
+        "From then on, the Plugins page offers you beta versions as updates. " +
+        "Betas get new features first, but are tested less than stable releases; every stable fix reaches the beta channel too.<br><br>" +
+        "Community Applications only knows the stable version: it doesn't list Unwake under <i>Installed Apps</i>, " +
+        "and Fix Common Problems says it's <i>not known to Community Applications</i>. Both are harmless.<br><br>" +
+        "Your settings stay as they are. " + more;
     }
-    var down = base(ins.version) > s;
-    return "This installs <b>v" + esc(s) + "</b> now.<br><br>" +
-      "From now on, the Plugins page only offers you stable releases as updates.<br><br>" +
+    var down = base(ins.version) > s, same = base(ins.version) === s;
+    return how +
+      (down || same ? "Your v" + esc(ins.version) + " is " + (down ? "newer than" : "the same version as") +
+        " this stable release: tick <b>Force Install</b> next to the URL.<br><br>" : "") +
+      "From then on, the Plugins page only offers you stable releases as updates.<br><br>" +
       (down ? "<b>This is a downgrade.</b> Settings that only exist in the beta are dropped " +
               "the next time you save, and come back with their defaults if you switch to beta again.<br><br>" : "") +
-      "You can switch back here at any time.";
+      more;
   }
   go.click(function () {
     var t = target();
     if (!dat || !dat[t]) return;
     if (t === ins.channel) {
-      if (newer(t)) openPlugin('plugin install ' + dat[t].url, 'Update unwake', 'unwake', 'uwChannelDone');
+      if (newer(t)) plugins('tab1');
       return;
     }
-    swal({ title: 'Switch to the ' + t + ' channel?', text: note(t), html: true, type: 'warning',
-           showCancelButton: true, confirmButtonText: 'Switch', cancelButtonText: 'Cancel' }, function (ok) {
+    swal({ title: 'Switch to the ' + t + ' channel', text: note(t), html: true, type: 'info',
+           showCancelButton: true, confirmButtonText: 'Open Install Plugin', cancelButtonText: 'Close' }, function (ok) {
       if (!ok) return;
-      setTimeout(function () {
-        openPlugin('plugin install ' + dat[t].url + ' forced', 'Switch Unwake to the ' + t + ' channel', 'unwake', 'uwChannelDone');
-      }, 300);
+      copy(dat[t].url);   // ready to paste there
+      plugins('tab2');
     });
   });
-  window.uwChannelDone = function () {
-    $.post(CH, { action: 'check' }).always(function () { location.reload(); });
-  };
   sw.switchButton({ labels_placement: 'both', checked: ins.channel === 'beta', clear: false,
                     off_label: label('STABLE', 'stable'), on_label: label('BETA', 'beta') });
   sw.change(render);
