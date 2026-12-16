@@ -301,6 +301,7 @@ bool load_config(std::vector<std::string>& warn) {
     long verify_rate = s.number("VERIFY_RATE", 1);
     long verify_iv   = s.number("VERIFY_INTERVAL", 0);
     bool direct      = s.either("DATA_PATH", "direct", "shfs");
+    bool change      = s.either("CHANGE_PATH", "existing", "shfs");
     auto excluded    = s.list("EXCLUDED_SHARES");
     auto included    = s.list("INCLUDED_SHARES");
     long log_max     = s.number("LOG_MAX_SIZE_MB", 1);
@@ -319,6 +320,7 @@ bool load_config(std::vector<std::string>& warn) {
     g_cfg.verify_rate = verify_rate;
     g_cfg.verify_interval = verify_iv;
     g_cfg.direct_reads = direct;
+    g_cfg.change_direct = change;
     g_cfg.excluded_explicit = excluded;
     g_cfg.included_explicit = included;
     g_cfg.log_max_mb = log_max;
