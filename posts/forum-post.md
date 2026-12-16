@@ -53,7 +53,7 @@ One thing worth knowing: the kernel takes **one backing file per file**, shared 
 - **Verifier** - the folders in RAM are checked against the disks while they spin, differences repaired and logged
 - **Diagnostics in one file** - `rc.unwake diag`, and `rc.unwake users` names whatever still uses an older instance
 - **Live log viewer** - repeated entries folded
-- **Stable and beta channel** - switch between them on the settings page
+- **Stable and beta channel** - the settings page shows the newest version on each and how to switch
 
 ### Screenshots
 
@@ -85,10 +85,11 @@ plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwa
 
 Then turn off Dynamix Cache Directories under *Settings → Folder Caching*, and enable Unwake under *Settings → Utilities → Unwake*. If Cache Directories left `vfs_cache_pressure` at a low value, the settings page offers to set it back to 100.
 
-**Stable and beta channel.** New features come out as betas first. The switch at the bottom right of the settings page shows the newest version on each channel and moves you between them; settings stay when you switch. Every stable release reaches the beta channel too. On the beta channel, CA doesn't list Unwake under *Installed Apps* and Fix Common Problems says it's *not known to Community Applications* - both only know the stable version; nothing is wrong. To install the beta directly:
+**Stable and beta channel.** New features come out as betas first; every stable release reaches the beta channel too. The switch at the bottom right of the settings page shows the newest version on each channel. Unwake doesn't install anything itself: *Switch* shows the channel's URL, ready to copy, and opens *Plugins → Install Plugin*, where you install it. Settings stay when you switch; going back to stable, tick *Force Install* (your beta is usually newer). On the beta channel, CA doesn't list Unwake under *Installed Apps* and Fix Common Problems says it's *not known to Community Applications* - both only know the stable version; nothing is wrong. On the command line:
 
 ```
 plugin install https://raw.githubusercontent.com/kaedinger/unwake/channel/unwake.plg
+plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg forced
 ```
 
 ### Requirements
