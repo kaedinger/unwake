@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/xattr.h>
@@ -716,7 +717,8 @@ static void cache_renamed(const std::string& from, const std::string& to, bool e
 static void op_init(void*, struct fuse_conn_info* conn) {
     for (auto cap : {FUSE_CAP_SPLICE_READ, FUSE_CAP_SPLICE_WRITE, FUSE_CAP_SPLICE_MOVE,
                      FUSE_CAP_READDIRPLUS, FUSE_CAP_READDIRPLUS_AUTO, FUSE_CAP_PARALLEL_DIROPS,
-                     FUSE_CAP_EXPORT_SUPPORT, FUSE_CAP_ATOMIC_O_TRUNC, FUSE_CAP_ASYNC_DIO})
+                     FUSE_CAP_EXPORT_SUPPORT, FUSE_CAP_ATOMIC_O_TRUNC, FUSE_CAP_ASYNC_DIO,
+                     FUSE_CAP_IOCTL_DIR})
         fuse_set_feature_flag(conn, cap);
     fuse_unset_feature_flag(conn, FUSE_CAP_WRITEBACK_CACHE);
     // no POSIX ACL evaluation in the kernel: like shfs, mode bits only
@@ -1033,6 +1035,39 @@ static void op_rename(fuse_req_t req, fuse_ino_t parent, const char* name, fuse_
     cache_renamed(from, to, flags & RENAME_EXCHANGE, s1, s2);
     node_renamed(parent, name, newparent, newname, flags & RENAME_EXCHANGE);
     fuse_reply_err(req, 0);
+}
+
+// shfs's own ioctls on a folder. Unraid's mover hands each file to /usr/libexec/unraid/move, which
+// opens /mnt/user and has shfs move the file: ioctl 0xe004e001 (read/write, 8196 bytes: an int, then
+// the two paths, 4096 bytes each). Without this the ioctl reached us and got ENOTTY, and the mover
+// moved nothing (issue #3). Passed byte for byte to the same folder in shfs; shfs moves the file
+// between its branches itself, and the tree learns of it from the disks' events, as of any change
+// made around us. Every other ioctl gets ENOTTY, as before.
+static constexpr unsigned SHFS_IOC_TYPE = 0xe0;
+
+static void op_ioctl(fuse_req_t req, fuse_ino_t ino, unsigned int cmd, void* arg, struct fuse_file_info*,
+                     unsigned flags, const void* in_buf, size_t in_bufsz, size_t out_bufsz) {
+    if (flags & FUSE_IOCTL_COMPAT) return (void)fuse_reply_err(req, ENOSYS);
+    if (_IOC_TYPE(cmd) != SHFS_IOC_TYPE || !(flags & FUSE_IOCTL_DIR)) return (void)fuse_reply_err(req, ENOTTY);
+    std::string rel;
+    if (!path_of(ino, rel)) return (void)fuse_reply_err(req, ENOENT);
+    // restricted ioctl: the kernel copied _IOC_SIZE(cmd) bytes in (write) and takes as many back (read)
+    std::vector<char> buf(std::max(in_bufsz, out_bufsz));
+    if (in_bufsz) memcpy(buf.data(), in_buf, in_bufsz);
+    char hex[16];
+    snprintf(hex, sizeof hex, "0x%08x", cmd);
+    std::string note = hex;
+    if (cmd == 0xe004e001 && in_bufsz >= 8196)        // the move: name both paths
+        note += " " + std::string(buf.data() + 4, strnlen(buf.data() + 4, 4096)) + " -> " +
+                std::string(buf.data() + 4100, strnlen(buf.data() + 4100, 4096));
+    note_shfs("ioctl", rel, "", note);
+    int fd = open(proc_path(rel).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);   // g_shfs_fd is O_PATH: no ioctl on it
+    if (fd < 0) return fail(req, "ioctl", rel, errno);
+    int r = ioctl(fd, cmd, buf.empty() ? arg : buf.data());
+    int e = errno;
+    close(fd);
+    if (r < 0) return fail(req, "ioctl", (rel.empty() ? "/" : rel) + " " + note, e);
+    fuse_reply_ioctl(req, r, out_bufsz ? buf.data() : nullptr, out_bufsz);
 }
 
 // The disk a file can be opened on directly: the one shfs would open it on. shfs takes
@@ -1853,6 +1888,7 @@ const struct fuse_lowlevel_ops* fs_ops() {
         OP(listxattr, "listxattr", false);
         OP(setxattr, "setxattr", false);
         OP(removexattr, "removexattr", false);
+        OP(ioctl, "ioctl", false);
 #undef OP
         return o;
     }();
