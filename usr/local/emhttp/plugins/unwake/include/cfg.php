@@ -66,6 +66,7 @@ const CHOICES = [
     'SERVICE'    => ['disabled' => 'No', 'enabled' => 'Yes'],
     'HARVEST'    => ['yes' => 'Yes', 'no' => 'No - only what is browsed'],
     'DATA_PATH'  => ['direct' => 'From their disk, when known', 'shfs' => 'Through shfs'],
+    'CHANGE_PATH' => ['shfs' => 'Through shfs', 'existing' => 'On their disk, when known'],
     'RETURN_RAM' => ['no' => 'No', 'yes' => 'Yes'],
     'LOG_LEVEL'  => ['info' => 'Info', 'debug' => 'Debug (verbose - every change and cache miss)'],
 ];

@@ -483,8 +483,8 @@ static bool caching_for(const std::string& rel) { return g_caching && tree_cache
 // Where a request for rel goes when RAM can't answer it: shfs, or - for a share kept on
 // one SSD pool with nothing on the array (pool_branch_of) - that pool directly. shfs
 // would look the path up on every array disk first, and wake any whose folder entries
-// the kernel has dropped. Names are placed by shfs only (create, mkdir, rename, link,
-// unlink): those always go there.
+// the kernel has dropped. New names are placed by shfs only (create, mkdir, symlink, mknod);
+// changes to existing names go there too unless CHANGE_PATH=existing (change_branch).
 struct Via { int fd; int b; };     // b >= 0: straight to branch b
 static int branch_fd(int b) {
     static std::mutex mu;
@@ -500,6 +500,54 @@ static Via via(const std::string& rel) {
     int fd = b >= 0 ? branch_fd(b) : -1;
     return fd >= 0 ? Via{fd, b} : Via{g_shfs_fd, -1};
 }
+// CHANGE_PATH=existing: the disk a change to an existing name (delete, rename, link, setattr,
+// an open for writing) goes to directly, skipping shfs: the one disk holding the name, when its
+// folder is known on every disk - a name on two disks goes to shfs, which picks the copy - or the
+// pool of a pool-only share (nothing of it on the array). Nothing new is placed here: names
+// created stay shfs's to place. -1: through shfs. A wrong tree costs nothing - the name not on
+// that disk after all (ENOENT), the request goes to shfs.
+static int change_branch(const std::string& rel) {
+    if (!g_cfg.change_direct || rel.find('/') == std::string::npos || !g_caching) return -1;   // not a share itself
+    if (!caching_for(rel)) return via(rel).b;
+    if (!g_tree.per_branch) return -1;
+    std::shared_lock<std::shared_mutex> l(g_tree.mu);
+    DirNode* d = tree_find(path_dir(rel));
+    if (!d || !tree_all_known(d)) return -1;
+    auto it = d->entries.find(path_base(rel));
+    if (it == d->entries.end() || __builtin_popcountll(it->second.mask) != 1) return -1;
+    int b = __builtin_ctzll(it->second.mask);
+    return b < (int)g_branches.size() ? b : -1;
+}
+
+// The new name of a rename or link can be made on disk b, where the old one is: its folder is
+// there, and no other disk holds the name (shfs would have to choose). Same pool for pool-only shares.
+static bool target_on(const std::string& to, int b) {
+    if (to.find('/') == std::string::npos) return false;
+    if (!caching_for(to)) return via(to).b == b;
+    std::string dir = path_dir(to);
+    std::shared_lock<std::shared_mutex> l(g_tree.mu);
+    DirNode* d = tree_find(dir);
+    if (!d || !tree_all_known(d)) return false;
+    DirNode* p = tree_find(path_dir(dir));
+    if (!p) return false;
+    auto pe = p->entries.find(path_base(dir));
+    if (pe == p->entries.end() || !(pe->second.mask & bit(b))) return false;
+    auto it = d->entries.find(path_base(to));
+    return it == d->entries.end() || !(it->second.mask & ~bit(b));
+}
+
+// Where a change to the existing name rel goes: a pool-only share's pool (always), else the
+// one disk holding it with CHANGE_PATH=existing, else shfs. *changed: the latter disk.
+static Via change_via(const std::string& rel, bool* changed) {
+    *changed = false;
+    Via v = via(rel);
+    if (v.b >= 0) return v;
+    int b = change_branch(rel);
+    if (b < 0) return v;
+    *changed = true;
+    return {branch_fd(b), b};
+}
+
 static std::string via_path(const Via& v, const std::string& rel) {
     return "/proc/self/fd/" + std::to_string(v.fd) + (rel.empty() ? "" : "/" + rel);
 }
@@ -881,9 +929,15 @@ static void op_setattr(fuse_req_t req, fuse_ino_t ino, struct stat* attr, int to
     std::string rel;
     int fd = fd_of(fi);
     if (!path_of(ino, rel) && fd < 0) return (void)fuse_reply_err(req, ENOENT);
-    auto v = via(rel);
+    bool changed = false;
+    auto v = fd >= 0 ? via(rel) : change_via(rel, &changed);
+    if (changed) {
+        slot_disk("setattr (direct)", rel, bit(v.b));
+        test_pause("change-direct");
+    }
     auto snap = tree_snap(path_dir(rel));
     int r = 0;
+  again:
     if (to_set & FUSE_SET_ATTR_MODE)
         r = fd >= 0 ? fchmod(fd, attr->st_mode) : fchmodat(v.fd, rp(rel), attr->st_mode, 0);
     if (!r && (to_set & (FUSE_SET_ATTR_UID | FUSE_SET_ATTR_GID))) {
@@ -902,7 +956,14 @@ static void op_setattr(fuse_req_t req, fuse_ino_t ino, struct stat* attr, int to
         else if (to_set & FUSE_SET_ATTR_MTIME) ts[1] = attr->st_mtim;
         r = fd >= 0 ? futimens(fd, ts) : utimensat(v.fd, rp(rel), ts, AT_SYMLINK_NOFOLLOW);
     }
+    if (r && changed && errno == ENOENT) {   // not on that disk after all: shfs knows
+        changed = false;
+        v = {g_shfs_fd, -1};
+        r = 0;
+        goto again;
+    }
     if (r) return fail(req, "setattr", rel, errno);
+    if (changed) g_stats.change_direct++;
     if (fd < 0) note_via("setattr", rel, v);
     else note_shfs("setattr", rel);
     struct stat st;
@@ -1011,11 +1072,21 @@ static void op_link(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent, const 
     std::string rel, prel;
     if (!path_of(ino, rel) || !path_of(newparent, prel)) return (void)fuse_reply_err(req, ENOENT);
     auto nrel = join_path(prel, newname);
-    note_shfs("link", rel, nrel);
     auto snap_new = tree_snap(prel), snap_old = tree_snap(path_dir(rel));
-    if (linkat(g_shfs_fd, rel.c_str(), g_shfs_fd, nrel.c_str(), 0) != 0) return (void)fuse_reply_err(req, errno);
+    int b = change_branch(rel), lr = -1;
+    if (b >= 0 && target_on(nrel, b)) {
+        slot_disk("link (direct)", rel, bit(b));
+        lr = linkat(branch_fd(b), rel.c_str(), branch_fd(b), nrel.c_str(), 0);
+        if (lr == 0) { note_shfs("link", rel, nrel, {}, bit(b)); g_stats.change_direct++; }
+        else if (errno != ENOENT && errno != EXDEV) return (void)fuse_reply_err(req, errno);
+    }
+    int at = lr == 0 ? branch_fd(b) : g_shfs_fd;
+    if (lr != 0) {
+        note_shfs("link", rel, nrel);
+        if (linkat(g_shfs_fd, rel.c_str(), g_shfs_fd, nrel.c_str(), 0) != 0) return (void)fuse_reply_err(req, errno);
+    }
     struct stat st;
-    if (fstatat(g_shfs_fd, nrel.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return (void)fuse_reply_err(req, errno);
+    if (fstatat(at, nrel.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return (void)fuse_reply_err(req, errno);
     cache_put(nrel, st, snap_new);
     cache_update(rel, st, snap_old);                 // nlink changed
     parent_times_now(path_dir(nrel));
@@ -1038,9 +1109,19 @@ static void remove_name(fuse_req_t req, fuse_ino_t parent, const char* name, int
     std::string prel;
     if (!path_of(parent, prel)) return (void)fuse_reply_err(req, ENOENT);
     auto rel = join_path(prel, name);
-    note_shfs(flags ? "rmdir" : "unlink", rel);
+    const char* op = flags ? "rmdir" : "unlink";
     auto snap = tree_snap(prel);
-    if (unlinkat(g_shfs_fd, rel.c_str(), flags) != 0) return fail(req, flags ? "rmdir" : "unlink", rel, errno);
+    int b = change_branch(rel), r = -1;
+    if (b >= 0) {
+        slot_disk(flags ? "rmdir (direct)" : "unlink (direct)", rel, bit(b));
+        r = unlinkat(branch_fd(b), rel.c_str(), flags);
+        if (r == 0) { note_shfs(op, rel, {}, {}, bit(b)); g_stats.change_direct++; }
+        else if (errno != ENOENT) return fail(req, op, rel, errno);
+    }
+    if (r != 0) {
+        note_shfs(op, rel);
+        if (unlinkat(g_shfs_fd, rel.c_str(), flags) != 0) return fail(req, op, rel, errno);
+    }
     test_pause("unlink");
     cache_removed(rel, snap);
     parent_times_now(prel);
@@ -1055,17 +1136,27 @@ static void op_rename(fuse_req_t req, fuse_ino_t parent, const char* name, fuse_
     std::string a, b;
     if (!path_of(parent, a) || !path_of(newparent, b)) return (void)fuse_reply_err(req, ENOENT);
     auto from = join_path(a, name), to = join_path(b, newname);
-    note_shfs("rename", from, to);
     auto s1 = tree_snap(a), s2 = tree_snap(b);
-    if (renameat2(g_shfs_fd, from.c_str(), g_shfs_fd, to.c_str(), flags) != 0) {
-        int e = errno;
-        // shfs rejects rename flags (RENAME_NOREPLACE etc.) with EINVAL, as it does without
-        // us. Callers like Qt expect that and fall back to link+unlink, so it's not a warning.
-        if (e == EINVAL && flags) {
-            log_debug("rename " + from + " -> " + to + " flags " + std::to_string(flags) + ": " + strerror(e));
-            return (void)fuse_reply_err(req, e);
+    // flags (RENAME_NOREPLACE, RENAME_EXCHANGE): shfs's answer, as without us
+    int db = flags ? -1 : change_branch(from), dr = -1;
+    if (db >= 0 && target_on(to, db)) {
+        slot_disk("rename (direct)", from, bit(db));
+        dr = renameat(branch_fd(db), from.c_str(), branch_fd(db), to.c_str());
+        if (dr == 0) { note_shfs("rename", from, to, {}, bit(db)); g_stats.change_direct++; }
+        else if (errno != ENOENT && errno != EXDEV) return fail(req, "rename", from + " -> " + to, errno);
+    }
+    if (dr != 0) {
+        note_shfs("rename", from, to);
+        if (renameat2(g_shfs_fd, from.c_str(), g_shfs_fd, to.c_str(), flags) != 0) {
+            int e = errno;
+            // shfs rejects rename flags (RENAME_NOREPLACE etc.) with EINVAL, as it does without
+            // us. Callers like Qt expect that and fall back to link+unlink, so it's not a warning.
+            if (e == EINVAL && flags) {
+                log_debug("rename " + from + " -> " + to + " flags " + std::to_string(flags) + ": " + strerror(e));
+                return (void)fuse_reply_err(req, e);
+            }
+            return fail(req, "rename", from + " -> " + to, e);
         }
-        return fail(req, "rename", from + " -> " + to, e);
     }
     test_pause("rename");
     cache_renamed(from, to, flags & RENAME_EXCHANGE, s1, s2);
@@ -1206,9 +1297,16 @@ static void op_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info* fi) {
             if (fd >= 0) g_stats.open_direct++;
         }
     }
+    bool write = (flags & O_ACCMODE) != O_RDONLY || (flags & O_TRUNC);
+    if (fd < 0 && write && (b = change_branch(rel)) >= 0 && via(rel).b < 0) {   // CHANGE_PATH=existing
+        slot_disk("open (write, direct)", rel, bit(b));
+        fd = open((g_branches[b]->root + "/" + rel).c_str(), flags | O_NOFOLLOW);
+        if (fd >= 0) { g_stats.change_direct++; note_shfs("open (write)", rel, {}, {}, bit(b)); }
+        else if (errno != ENOENT) return fail(req, "open", rel, errno);
+    }
     if (fd < 0) {
         auto v = via(rel);     // an existing file: a pool-only share's pool can open it, also for writing
-        note_via((flags & O_ACCMODE) == O_RDONLY && !(flags & O_TRUNC) ? "open" : "open (write)", rel, v);
+        note_via(write ? "open (write)" : "open", rel, v);
         auto snap = tree_snap(path_dir(rel));
         fd = openat(v.fd, rel.c_str(), flags);
         std::string rel2;
@@ -1224,7 +1322,7 @@ static void op_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info* fi) {
             return fail(req, "open", rel, e);
         }
         g_stats.open_shfs++;
-    } else note_shfs("open (direct)", rel, {}, {}, bit(b));
+    } else if (!write) note_shfs("open (direct)", rel, {}, {}, bit(b));
     bool own = (flags & O_ACCMODE) == O_RDONLY && splice_server(fuse_req_ctx(req)->pid);
     opened(req, ino, fi, fd, false, nullptr, own);
 }

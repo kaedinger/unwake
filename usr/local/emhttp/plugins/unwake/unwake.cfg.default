@@ -11,6 +11,12 @@ HARVEST="yes"
 # disk (skips shfs, one page cache layer less); "shfs" reads everything through shfs
 DATA_PATH="direct"
 
+# Changes to existing names: "existing" sends a delete, rename, link, permission or time
+# change, truncate or write of a name known on exactly one disk straight to that disk (shfs
+# would look on the other disks first); "shfs" sends them all through shfs. New names are
+# always placed by shfs.
+CHANGE_PATH="shfs"
+
 # Shares that live on an SSD pool only (shareUseCache only/prefer) are passed through
 # to shfs, never cached: they can't wake a disk. These two lists override that:
 # EXCLUDED_SHARES are never cached, INCLUDED_SHARES are cached even if pool-only.

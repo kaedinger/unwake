@@ -547,6 +547,57 @@ sleep 1.2
 echo new > "$T/mnt/cache/$D/times-direct"; sleep 0.3
 check "folder times 0.3 s after a create straight on the pool" test "$(dirtimes "$T/mnt/user/$D")" = "$(dirtimes "$T/mnt/cache/$D")"
 rm "$T/mnt/cache/$D/times-direct"; sleep 2
+say "CHANGE_PATH=existing: changes to a name on one known disk go straight to it"
+D=media/movies/disk1-only
+mkdir -p "$T/mnt/disk1/$D/sub"; for f in c1 c2 c3; do echo "$f data" > "$T/mnt/disk1/$D/$f"; done
+mkdir -p "$T/mnt/disk1/media/shows" "$T/mnt/disk2/media/shows"
+echo one > "$T/mnt/disk1/media/shows/dup"; echo two > "$T/mnt/disk2/media/shows/dup"
+echo p1 > "$T/mnt/cache/docs/notes/p1"; echo p2 > "$T/mnt/cache/docs/notes/p2"; sleep 2
+s0=$(grep -c "to shfs: unlink $D/c3" "$T/unwake.log")
+rm "$T/mnt/user/$D/c3"
+check "CHANGE_PATH not set (default shfs): a delete goes through shfs" test "$(grep -c "to shfs: unlink $D/c3" "$T/unwake.log")" -gt "$s0"
+sed -i '/^CHANGE_PATH/d' "$T/unwake.cfg"; echo 'CHANGE_PATH="existing"' >> "$T/unwake.cfg"; kill -HUP "$SUP"; sleep 1
+drop
+r0=$(reads disk2)
+(cd "$T/mnt/user/$D" && chmod 600 c1 && chown 99:100 c1 && touch -d '2026-01-02 03:04:05' c1 && echo more >> c1 \
+ && truncate -s 20 c1 && mv c1 c1-renamed && mv c1-renamed sub/c1 && ln sub/c1 sub/c1-link && rm sub/c1-link && rm c2 && rmdir sub 2>/dev/null; true)
+r1=$(reads disk2)
+check "chmod, chown, touch, append, truncate, rename, link, delete on disk1: 0 reads of disk2 (got $((r1 - r0)))" test "$r1" -eq "$r0"
+for op in "setattr $D/c1" "open (write) $D/c1" "rename $D/c1 -> $D/c1-renamed" "link $D/sub/c1 -> $D/sub/c1-link" "unlink $D/sub/c1-link" "unlink $D/c2"; do
+    check "straight to disk1: $op" grep -qF "to disk1: $op" "$T/unwake.log"
+done
+check "the results as through shfs" test "$(stat -c '%s %a %u %g %Y %h' "$T/mnt/user/$D/sub/c1")" = "$(stat -c '%s %a %u %g %Y %h' "$T/ref/$D/sub/c1")"
+check "and as on the disk" test "$(stat -c '%s %a %u %g %Y' "$T/mnt/disk1/$D/sub/c1")" = "20 600 99 100 $(date -d '2026-01-02 03:04:05' +%s)"
+check "the deleted and renamed names are gone" test ! -e "$T/mnt/user/$D/c2" -a ! -e "$T/mnt/user/$D/c1" -a ! -e "$T/mnt/disk1/$D/c2"
+check "the folder's times right after" test "$(stat -c '%.9Y %.9Z' "$T/mnt/user/$D")" = "$(stat -c '%.9Y %.9Z' "$T/mnt/disk1/$D")"
+check "counted" test "$(stat_json "d['change_direct'] > 0")" = True
+# a name on two disks: shfs picks the copy
+s0=$(grep -c "to shfs: setattr media/shows/dup" "$T/unwake.log")
+chmod 640 "$T/mnt/user/media/shows/dup"
+check "a name on two disks still goes through shfs" test "$(grep -c "to shfs: setattr media/shows/dup" "$T/unwake.log")" -gt "$s0"
+# a rename into a folder disk1 doesn't have: shfs
+mv "$T/mnt/user/$D/sub/c1" "$T/mnt/user/docs/c1-moved"
+check "a rename to where disk1 has no folder goes through shfs" grep -qF "to shfs: rename $D/sub/c1 -> docs/c1-moved" "$T/unwake.log"
+check "and arrives" test "$(cat "$T/mnt/user/docs/c1-moved" 2>&1)" = "$(cat "$T/ref/docs/c1-moved" 2>&1)"
+rm -f "$T/mnt/user/docs/c1-moved"
+# the tree says disk1, but the name has just gone from it (before the event): shfs answers
+echo gone > "$T/mnt/disk1/$D/c4"; sleep 2
+echo 1500 > "$T/run/test-slow-change-direct"
+chmod 600 "$T/mnt/user/$D/c4" 2> "$T/chmod.err" &
+P=$!; sleep 0.5; rm "$T/mnt/disk1/$D/c4"; wait $P
+rm -f "$T/run/test-slow-change-direct"
+check "a name not on its disk after all: passed to shfs" grep -qF "to shfs: setattr $D/c4" "$T/unwake.log"
+check "and shfs's answer (no such file)" grep -q 'No such file' "$T/chmod.err"
+# a pool-only share: deletes and renames go to the pool
+mv "$T/mnt/user/docs/notes/p1" "$T/mnt/user/docs/notes/p1-renamed"; rm "$T/mnt/user/docs/notes/p2" "$T/mnt/user/docs/notes/p1-renamed"
+check "pool-only share: rename straight to the pool" grep -qF "to cache: rename docs/notes/p1 -> docs/notes/p1-renamed" "$T/unwake.log"
+check "pool-only share: delete straight to the pool" grep -qF "to cache: unlink docs/notes/p2" "$T/unwake.log"
+check "pool-only share: gone on the pool" test ! -e "$T/mnt/cache/docs/notes/p2" -a ! -e "$T/mnt/cache/docs/notes/p1-renamed"
+# new names: always shfs's to place
+echo new > "$T/mnt/user/$D/c5"
+check "a create still goes through shfs" grep -qF "to shfs: create $D/c5" "$T/unwake.log"
+rm -f "$T/mnt/user/$D/c5" "$T/mnt/user/media/shows/dup"
+sed -i '/^CHANGE_PATH/d' "$T/unwake.cfg"; kill -HUP "$SUP"; sleep 1
 # atime: a read changes it without any other event (relatime: once it's older than a day)
 F=media/shows/ep-disk1-2.mkv
 touch -a -d '3 days ago' "$T/mnt/disk1/$F"; sleep 2

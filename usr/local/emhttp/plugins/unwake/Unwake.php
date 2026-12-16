@@ -256,7 +256,13 @@ if ($us_installed || $us_hint):
   <dt class="uw-has-help" onclick="uwToggleHelp(this)">Read Files</dt>
   <dd>
     <?= choice('DATA_PATH', $c['DATA_PATH']) ?>
-    <div class="uw-help">Unwake never copies file data itself: the kernel reads and writes the files directly. <em>From their disk</em> reads a file that is known to exist on exactly one disk from that disk, skipping shfs. That keeps one copy less of the file in RAM, and so less pressure on the caches. Writes always go through shfs, which picks the disk. <?= default_note('DATA_PATH', $defaults) ?></div>
+    <div class="uw-help">Unwake never copies file data itself: the kernel reads and writes the files directly. <em>From their disk</em> reads a file that is known to exist on exactly one disk from that disk, skipping shfs. That keeps one copy less of the file in RAM, and so less pressure on the caches. New files are always placed by shfs. <?= default_note('DATA_PATH', $defaults) ?></div>
+  </dd>
+
+  <dt class="uw-has-help" onclick="uwToggleHelp(this)">Change Existing Files</dt>
+  <dd>
+    <?= choice('CHANGE_PATH', $c['CHANGE_PATH']) ?>
+    <div class="uw-help">Deleting, renaming, linking, changing permissions, owner or times, and writing to a file or folder that is known to exist on exactly one disk. shfs looks for it on the other disks first, and so can wake them. <em>On their disk</em> sends these changes straight to that disk. A name on more than one disk, or not where Unwake expects it, still goes through shfs, and new files and folders are always placed by shfs. In shares that live on an SSD pool only, changes to existing files go to the pool either way. <?= default_note('CHANGE_PATH', $defaults) ?></div>
   </dd>
 
   <dt class="uw-has-help" onclick="uwToggleHelp(this)">Return Freed RAM</dt>

@@ -137,6 +137,7 @@ plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwa
 | `SERVICE` | `disabled` | `enabled` puts Unwake on top of `/mnt/user` when the array starts |
 | `HARVEST` | `yes` | Read the folders of disks while they spin anyway. `no`: only folders listed through Unwake are kept |
 | `DATA_PATH` | `direct` | `direct`: a file on exactly one known disk is opened on that disk, and extended attributes of a name only one disk holds are set and read there; `shfs`: all through shfs |
+| `CHANGE_PATH` | `shfs` | `existing`: deleting, renaming, linking, setting permissions, owner or times of, truncating or writing to a name that exactly one disk holds goes straight to that disk (a rename only within it); `shfs`: all through shfs. New names are always placed by shfs |
 | `RETURN_RAM` | `yes` | Once the kernel has let go of many names (a backup's, hours later), hand the freed RAM back to the system. `no`: keep it for the next backup (see *RAM after a backup*) |
 | `EXCLUDED_SHARES` | *(empty)* | Shares passed to shfs, never kept in RAM. Managed by *Shares in RAM* on the settings page |
 | `INCLUDED_SHARES` *(hidden)* | *(empty)* | SSD-pool-only shares kept in RAM anyway |

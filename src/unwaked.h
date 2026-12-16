@@ -61,6 +61,7 @@ struct Config {
     bool        debug        = false;       // LOG_LEVEL=debug
     std::atomic<bool> harvest{false};
     std::atomic<bool> direct_reads{false};  // DATA_PATH=direct: reads of files on one known disk skip shfs
+    std::atomic<bool> change_direct{false}; // CHANGE_PATH=existing: changes to a name on one known disk skip shfs
     std::atomic<bool> return_ram{false};    // RETURN_RAM=yes: hand freed memory back after the kernel forgot many names
     std::vector<std::string> excluded_explicit, included_explicit;   // EXCLUDED_SHARES, INCLUDED_SHARES
     // effective set, sorted: explicit exclusions plus shares that live on SSD pools only.
@@ -286,7 +287,7 @@ struct Stats {
     std::atomic<uint64_t> getattr_hit{0}, getattr_miss{0};
     std::atomic<uint64_t> readdir_hit{0}, readdir_miss{0};
     std::atomic<uint64_t> xattr_hit{0}, xattr_miss{0};
-    std::atomic<uint64_t> open_direct{0}, open_shfs{0};
+    std::atomic<uint64_t> open_direct{0}, open_shfs{0}, change_direct{0};
     std::atomic<uint64_t> xattr_direct{0};     // xattr requests for a name on one disk, sent to that disk
     std::atomic<uint64_t> pool_direct{0};      // requests in pool-only shares answered by their pool, not shfs
 };
