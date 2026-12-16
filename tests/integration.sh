@@ -557,11 +557,39 @@ chmod 640 "$T/mnt/user/$D/hl2"; echo more >> "$T/mnt/user/$D/hl2"
 echo "    after chmod and a write through hl2: Unwake $(hl "$T/mnt/user/$D/hl1") shfs $(hl "$T/ref/$D/hl1")"
 check "the other name's link count, mode, size and ctime, as through shfs" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/ref/$D/hl1")"
 rm "$T/mnt/user/$D/hl2"
-echo "    after deleting hl2: Unwake $(hl "$T/mnt/user/$D/hl1") shfs $(hl "$T/ref/$D/hl1")"
-check "after one name is deleted: the other's link count and ctime, as through shfs" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/ref/$D/hl1")"
+echo "    after deleting hl2: Unwake $(hl "$T/mnt/user/$D/hl1") disk1 $(hl "$T/mnt/disk1/$D/hl1")"
+check "after one name is deleted: the other's link count and ctime, as on the disk" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/mnt/disk1/$D/hl1")"
 ln "$T/mnt/disk1/$D/hl1" "$T/mnt/disk1/$D/hl3"; sleep 2; chmod 600 "$T/mnt/disk1/$D/hl3"; sleep 2
 check "changed straight on the disk through one name: the other's, as on the disk" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/mnt/disk1/$D/hl1")"
+# while its disk sleeps: from RAM, without reading the disk
+echo disk1 > "$T/run/test-spundown"; sleep 2.5
+drop; r0=$(reads disk1)
+stat "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl3" >/dev/null
+r1=$(reads disk1)
+rm -f "$T/run/test-spundown"; sleep 2.5
+check "while its disk sleeps: from RAM, 0 reads of it (got $((r1 - r0)))" test "$r1" -eq "$r0"
 rm -f "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl3"
+say "renames with flags (mv tries RENAME_NOREPLACE first): shfs's answer, then ours"
+D=media/movies/disk1-only
+echo rn > "$T/mnt/disk1/$D/rn1"; sleep 2
+rn2() { python3 -c 'import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+r = libc.renameat2(-100, sys.argv[1].encode(), -100, sys.argv[2].encode(), 1)
+print(os.strerror(ctypes.get_errno()) if r else "ok")' "$1" "$2"; }
+n0=$(grep -c "to shfs: rename $D/rn1" "$T/unwake.log")
+out=$(rn2 "$T/mnt/user/$D/rn1" "$T/mnt/user/$D/rn2"); ref=$(rn2 "$T/ref/$D/rn1" "$T/ref/$D/rn-ref")
+check "the first one goes to shfs, with shfs's answer ($out / $ref)" test "$out" = "$ref" -a "$(grep -c "to shfs: rename $D/rn1" "$T/unwake.log")" -gt "$n0"
+if [ "$out" = "Invalid argument" ]; then
+    check "learned" grep -q "shfs takes no rename flags" "$T/unwake.log"
+    n0=$(grep -c "to shfs: rename $D/rn1" "$T/unwake.log")
+    drop; r0=$(reads disk2)
+    out=$(rn2 "$T/mnt/user/$D/rn1" "$T/mnt/user/$D/rn3")
+    r1=$(reads disk2)
+    check "the next one answered by Unwake: the same answer, not to shfs, 0 reads of disk2 (got $((r1 - r0)))" test "$out" = "Invalid argument" -a "$(grep -c "to shfs: rename $D/rn1" "$T/unwake.log")" -eq "$n0" -a "$r1" -eq "$r0"
+fi
+mv "$T/mnt/user/$D/rn1" "$T/mnt/user/$D/rn4"
+check "mv still renames" test -e "$T/mnt/disk1/$D/rn4" -a ! -e "$T/mnt/disk1/$D/rn1"
+rm -f "$T/mnt/user/$D/rn4"
 # atime: a read changes it without any other event (relatime: once it's older than a day)
 F=media/shows/ep-disk1-2.mkv
 touch -a -d '3 days ago' "$T/mnt/disk1/$F"; sleep 2

@@ -20,6 +20,10 @@
 >
 
 <CHANGES>
+### next
+- fix: a file with several names (hard links) showed old attributes under its other names after a change through one of them - mode, owner, size, times, link count (now read from its disk while that spins)
+- fix: a rename with flags (mv tries one first) went to shfs, which looked the new name up on every disk only to refuse it; once shfs has refused one, Unwake gives its answer itself
+
 ### 2026.12.16.41707
 - fix: Unraid's Mover moved nothing while Unwake ran - every file failed with "Inappropriate ioctl for device" (shfs's own requests are passed on to it now)
 - fix: a folder's times showed the old ones for about a second after a name in it was added, removed or renamed, so tar could report "file changed as we read it" (now re-read right away)

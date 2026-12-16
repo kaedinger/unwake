@@ -567,16 +567,39 @@ static int cache_get(const std::string& rel, Attr& a) {
     // a share's own entry in the root is kept current for every share, also those passed on
     bool top = rel.find('/') == std::string::npos;
     if (rel.empty() || !g_caching || (!top && !caching_for(rel))) return -1;
-    std::shared_lock<std::shared_mutex> l(g_tree.mu);
-    DirNode* d = tree_find(path_dir(rel));
-    if (!d) return -1;
-    auto it = d->entries.find(path_base(rel));
-    if (it != d->entries.end()) {
-        if (!it->second.has_attr) return -1;
-        a = it->second.attr;
-        return 1;
+    int b;
+    {
+        std::shared_lock<std::shared_mutex> l(g_tree.mu);
+        DirNode* d = tree_find(path_dir(rel));
+        if (!d) return -1;
+        auto it = d->entries.find(path_base(rel));
+        if (it == d->entries.end()) return tree_servable(d) ? 0 : -1;
+        const Entry& e = it->second;
+        if (!e.has_attr) return -1;
+        a = e.attr;
+        if (!S_ISREG(a.mode) || a.nlink < 2 || !e.mask) return 1;
+        b = e.attr_from >= 0 ? e.attr_from : __builtin_ctzll(e.mask);
     }
-    return tree_servable(d) ? 0 : -1;
+    // A file with several names (hard links): a change through one of them - its mode, owner,
+    // size, times, a name deleted - changes them all, but fanotify names only the one used and
+    // the tree keeps attributes per name. While its disk spins, ask the disk (not shfs: no disk
+    // wakes for it); while it sleeps nothing on it changes, and RAM is right.
+    if (b >= (int)g_branches.size() || !g_branches[b]->up) return 1;
+    struct stat st;
+    if (lstat((g_branches[b]->root + "/" + rel).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return 1;
+    a.from(st);
+    std::unique_lock<std::shared_mutex> l(g_tree.mu);
+    DirNode* d = tree_find(path_dir(rel));
+    if (!d) return 1;
+    auto it = d->entries.find(path_base(rel));
+    if (it == d->entries.end() || !(it->second.mask & bit(b))) return 1;
+    Entry& e = it->second;
+    if (!attr_from_branch_wins(e, b) || stat_older(e, st)) return 1;
+    e.attr.from(st);
+    e.has_attr = true;
+    e.attr_from = (int8_t)b;
+    touch_attr(d);
+    return 1;
 }
 
 // Tests only: <run_dir>/test-slow-<what> holds milliseconds to wait at a point where a
@@ -1050,11 +1073,20 @@ static void remove_name(fuse_req_t req, fuse_ino_t parent, const char* name, int
 static void op_unlink(fuse_req_t req, fuse_ino_t parent, const char* name) { remove_name(req, parent, name, 0); }
 static void op_rmdir(fuse_req_t req, fuse_ino_t parent, const char* name) { remove_name(req, parent, name, AT_REMOVEDIR); }
 
+// shfs takes no rename flags (RENAME_NOREPLACE etc.): it answers EINVAL - but only after the
+// kernel has looked the new name up in it, on every disk. Once it has said so (to a plain
+// RENAME_NOREPLACE, which every filesystem that takes flags accepts), we answer it ourselves.
+static std::atomic<bool> _shfs_no_rename_flags{false};
+
 static void op_rename(fuse_req_t req, fuse_ino_t parent, const char* name, fuse_ino_t newparent,
                       const char* newname, unsigned int flags) {
     std::string a, b;
     if (!path_of(parent, a) || !path_of(newparent, b)) return (void)fuse_reply_err(req, ENOENT);
     auto from = join_path(a, name), to = join_path(b, newname);
+    if (flags && _shfs_no_rename_flags) {
+        log_debug("rename " + from + " -> " + to + " flags " + std::to_string(flags) + ": EINVAL, as shfs answers");
+        return (void)fuse_reply_err(req, EINVAL);
+    }
     note_shfs("rename", from, to);
     auto s1 = tree_snap(a), s2 = tree_snap(b);
     if (renameat2(g_shfs_fd, from.c_str(), g_shfs_fd, to.c_str(), flags) != 0) {
@@ -1062,6 +1094,8 @@ static void op_rename(fuse_req_t req, fuse_ino_t parent, const char* name, fuse_
         // shfs rejects rename flags (RENAME_NOREPLACE etc.) with EINVAL, as it does without
         // us. Callers like Qt expect that and fall back to link+unlink, so it's not a warning.
         if (e == EINVAL && flags) {
+            if (flags == RENAME_NOREPLACE && !_shfs_no_rename_flags.exchange(true))
+                log_info("shfs takes no rename flags: Unwake answers those itself from now on");
             log_debug("rename " + from + " -> " + to + " flags " + std::to_string(flags) + ": " + strerror(e));
             return (void)fuse_reply_err(req, e);
         }
@@ -1428,6 +1462,9 @@ static void do_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off, s
                 e.attr.st_mode = S_IFDIR;
             } else {
                 auto rel = join_path(dh->rel, de.name);
+                Attr fresh;
+                if (de.has_attr && S_ISREG(de.attr.mode) && de.attr.nlink > 1 && cache_get(rel, fresh) == 1)
+                    de.attr = fresh;   // hard links: see cache_get
                 if (!de.has_attr) {
                     struct stat st;
                     auto snap = tree_snap(dh->rel);
