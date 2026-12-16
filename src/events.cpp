@@ -167,6 +167,10 @@ static void drop_subtree(Entry& e) {
 struct Pending { int b; std::string dir, name; bool xattrs, read; };
 static std::map<std::string, Pending> _pending;
 static int64_t _pending_since = 0;
+// a folder whose names changed: its mtime and ctime, re-read at the end of this batch of events,
+// not a second later - a program comparing its ctime before and after reading it (tar) would
+// see it change in between
+static std::map<std::string, Pending> _pending_now;
 
 static void restat_later(int b, const std::string& dir, const std::string& name, bool xattrs = true, bool read = false) {
     if (_pending.empty()) _pending_since = now_ms();
@@ -267,9 +271,9 @@ static void apply_removed(int b, const std::string& rel_dir, const std::string& 
 
 // attribute / content changes, re-read a second later
 
-static void flush_pending() {
-    auto todo = std::move(_pending);
-    _pending.clear();
+static void flush_pending(std::map<std::string, Pending>& pending) {
+    auto todo = std::move(pending);
+    pending.clear();
     for (auto& kv : todo) {
         auto& p = kv.second;
         // after a read only (atime): a file read from the page cache doesn't need its disk;
@@ -396,7 +400,7 @@ static void handle(const struct fanotify_event_metadata* ev, std::map<std::strin
     else if (ev->mask & (FAN_CLOSE_NOWRITE | FAN_CLOSE_WRITE)) restat_later(b, rel, name, false, true);   // read: atime
     // a name came or went: the folder's own mtime and ctime changed, with no event of its own
     if ((ev->mask & (FAN_CREATE | FAN_DELETE | FAN_MOVED_FROM | FAN_MOVED_TO)) && !rel.empty())
-        restat_later(b, parent, base, false);
+        _pending_now.try_emplace(std::to_string(b) + ":" + parent + "/" + base, Pending{b, parent, base, false, false});
     close(dfd);
     if (g_debug) log_debug("event " + std::string(abs) + "/" + name + " mask " + hex(ev->mask));
 }
@@ -419,8 +423,9 @@ static void loop() {
                     handle(ev, mfds);
             }
             for (auto& kv : mfds) if (kv.second >= 0) close(kv.second);
+            if (!_pending_now.empty()) flush_pending(_pending_now);
         }
-        if (!_pending.empty() && now_ms() - _pending_since >= 1000) flush_pending();
+        if (!_pending.empty() && now_ms() - _pending_since >= 1000) flush_pending(_pending);
         if (now_ms() - last_scan >= 30000) {
             last_scan = now_ms();
             events_rescan_mounts();

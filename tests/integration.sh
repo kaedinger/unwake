@@ -528,6 +528,25 @@ echo new > "$T/mnt/user/$D/dirmtime-inband"; sleep 2
 check "folder mtime after a create through Unwake" test "$(stat -c %Y.%Z "$T/mnt/user/$D")" = "$(stat -c %Y.%Z "$T/ref/$D")"
 rm "$T/mnt/user/$D/dirmtime-inband" "$T/mnt/disk1/$D/dirmtime-direct"; sleep 2
 check "folder mtime after deletes" test "$(stat -c %Y.%Z "$T/mnt/user/$D")" = "$(stat -c %Y.%Z "$T/ref/$D")"
+# a folder's times right after a name changed in it, with no wait (tar compares a folder's ctime
+# before and after reading it: "file changed as we read it"). media/shows: pool, disk1 and disk2;
+# its times are the pool's (the first branch)
+D=media/shows
+dirtimes() { stat -c '%.9Y %.9Z' "$1"; }
+echo new > "$T/mnt/user/$D/times-inband"
+check "folder times right after a create through Unwake" test "$(dirtimes "$T/mnt/user/$D")" = "$(dirtimes "$T/mnt/cache/$D")"
+mv "$T/mnt/user/$D/times-inband" "$T/mnt/user/$D/times-renamed"
+check "folder times right after a rename through Unwake" test "$(dirtimes "$T/mnt/user/$D")" = "$(dirtimes "$T/mnt/cache/$D")"
+rm "$T/mnt/user/$D/times-renamed"
+check "folder times right after a delete through Unwake" test "$(dirtimes "$T/mnt/user/$D")" = "$(dirtimes "$T/mnt/cache/$D")"
+mkdir "$T/mnt/user/$D/times-dir"; rmdir "$T/mnt/user/$D/times-dir"
+check "folder times right after mkdir and rmdir through Unwake" test "$(dirtimes "$T/mnt/user/$D")" = "$(dirtimes "$T/mnt/cache/$D")"
+# straight on the disk: from the event, not a second later (the kernel's own attribute cache,
+# 1 s, has expired: nothing looked at the folder for longer than that)
+sleep 1.2
+echo new > "$T/mnt/cache/$D/times-direct"; sleep 0.3
+check "folder times 0.3 s after a create straight on the pool" test "$(dirtimes "$T/mnt/user/$D")" = "$(dirtimes "$T/mnt/cache/$D")"
+rm "$T/mnt/cache/$D/times-direct"; sleep 2
 # atime: a read changes it without any other event (relatime: once it's older than a day)
 F=media/shows/ep-disk1-2.mkv
 touch -a -d '3 days ago' "$T/mnt/disk1/$F"; sleep 2

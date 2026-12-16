@@ -926,6 +926,39 @@ static void op_readlink(fuse_req_t req, fuse_ino_t ino) {
 }
 
 // after creating a name through shfs as root: give it to the caller, record it, reply
+// A name came or went in folder dir through us: on the disk shfs changed it on, the folder's
+// mtime and ctime changed. Re-read them now, before the reply, from the disk the folder's times
+// are shown from (the first one holding it, as shfs does) - else they stayed old until the disk
+// event's re-read, and a program comparing a folder's ctime before and after reading it (tar:
+// "file changed as we read it") saw it change. Only while that disk spins: one that sleeps
+// wasn't written, so its folder didn't change. Changes made around us: events.cpp.
+static void parent_times_now(const std::string& dir) {
+    if (dir.empty() || !caching_for(dir)) return;
+    int b;
+    {
+        std::shared_lock<std::shared_mutex> l(g_tree.mu);
+        DirNode* p = tree_find(path_dir(dir));
+        if (!p) return;
+        auto it = p->entries.find(path_base(dir));
+        if (it == p->entries.end() || !it->second.mask) return;
+        b = __builtin_ctzll(it->second.mask);
+    }
+    if (b >= (int)g_branches.size() || !g_branches[b]->up) return;
+    struct stat st;
+    if (lstat((g_branches[b]->root + "/" + dir).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
+    std::unique_lock<std::shared_mutex> l(g_tree.mu);
+    DirNode* p = tree_find(path_dir(dir));
+    if (!p) return;
+    auto it = p->entries.find(path_base(dir));
+    if (it == p->entries.end()) return;
+    Entry& e = it->second;
+    if (!attr_from_branch_wins(e, b) || stat_older(e, st)) return;
+    e.attr.from(st);
+    e.has_attr = true;
+    e.attr_from = (int8_t)b;
+    touch_attr(p);
+}
+
 static void created(fuse_req_t req, fuse_ino_t parent, const std::string& rel, const char* name, int fd,
                     const PathSnap& snap) {
     auto ctx = fuse_req_ctx(req);
@@ -940,6 +973,7 @@ static void created(fuse_req_t req, fuse_ino_t parent, const std::string& rel, c
     if (r == 0) { st.st_uid = ctx->uid; st.st_gid = ctx->gid; }   // even if shfs still shows the old owner
     test_pause("create");
     cache_put(rel, st, snap);
+    parent_times_now(path_dir(rel));
     if (fd < 0) reply_entry(req, parent, name, st);
 }
 
@@ -984,6 +1018,7 @@ static void op_link(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent, const 
     if (fstatat(g_shfs_fd, nrel.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) return (void)fuse_reply_err(req, errno);
     cache_put(nrel, st, snap_new);
     cache_update(rel, st, snap_old);                 // nlink changed
+    parent_times_now(path_dir(nrel));
     // FUSE wants the existing inode back; the new name gets its own node on its next lookup
     {
         std::lock_guard<std::mutex> l(_nmu);
@@ -1008,6 +1043,7 @@ static void remove_name(fuse_req_t req, fuse_ino_t parent, const char* name, int
     if (unlinkat(g_shfs_fd, rel.c_str(), flags) != 0) return fail(req, flags ? "rmdir" : "unlink", rel, errno);
     test_pause("unlink");
     cache_removed(rel, snap);
+    parent_times_now(prel);
     node_unlinked(parent, name);
     fuse_reply_err(req, 0);
 }
@@ -1033,6 +1069,8 @@ static void op_rename(fuse_req_t req, fuse_ino_t parent, const char* name, fuse_
     }
     test_pause("rename");
     cache_renamed(from, to, flags & RENAME_EXCHANGE, s1, s2);
+    parent_times_now(a);
+    if (b != a) parent_times_now(b);
     node_renamed(parent, name, newparent, newname, flags & RENAME_EXCHANGE);
     fuse_reply_err(req, 0);
 }
@@ -1207,6 +1245,7 @@ static void op_create(fuse_req_t req, fuse_ino_t parent, const char* name, mode_
     if (owned) { st.st_uid = ctx->uid; st.st_gid = ctx->gid; }
     test_pause("create");
     cache_put(rel, st, snap);
+    parent_times_now(prel);
     struct fuse_entry_param e = {};
     e.ino = node_ref(parent, name);
     e.attr = st;
