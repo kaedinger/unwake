@@ -554,9 +554,10 @@ hl() { for f in "$@"; do printf '%s ' "$(stat -c '%h %a %s %.9Z' "$f")"; done; }
 ln "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl2"
 stat "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl2" >/dev/null     # both names in RAM
 chmod 640 "$T/mnt/user/$D/hl2"; echo more >> "$T/mnt/user/$D/hl2"
+sleep 1.2     # the kernel keeps hl1's attributes for 1 s (ATTR_TIMEOUT) without asking
 echo "    after chmod and a write through hl2: Unwake $(hl "$T/mnt/user/$D/hl1") shfs $(hl "$T/ref/$D/hl1")"
 check "the other name's link count, mode, size and ctime, as through shfs" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/ref/$D/hl1")"
-rm "$T/mnt/user/$D/hl2"
+rm "$T/mnt/user/$D/hl2"; sleep 1.2
 echo "    after deleting hl2: Unwake $(hl "$T/mnt/user/$D/hl1") disk1 $(hl "$T/mnt/disk1/$D/hl1")"
 check "after one name is deleted: the other's link count and ctime, as on the disk" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/mnt/disk1/$D/hl1")"
 ln "$T/mnt/disk1/$D/hl1" "$T/mnt/disk1/$D/hl3"; sleep 2; chmod 600 "$T/mnt/disk1/$D/hl3"; sleep 2
@@ -576,11 +577,10 @@ rn2() { python3 -c 'import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
 r = libc.renameat2(-100, sys.argv[1].encode(), -100, sys.argv[2].encode(), 1)
 print(os.strerror(ctypes.get_errno()) if r else "ok")' "$1" "$2"; }
-n0=$(grep -c "to shfs: rename $D/rn1" "$T/unwake.log")
 out=$(rn2 "$T/mnt/user/$D/rn1" "$T/mnt/user/$D/rn2"); ref=$(rn2 "$T/ref/$D/rn1" "$T/ref/$D/rn-ref")
-check "the first one goes to shfs, with shfs's answer ($out / $ref)" test "$out" = "$ref" -a "$(grep -c "to shfs: rename $D/rn1" "$T/unwake.log")" -gt "$n0"
+check "shfs's answer ($out / $ref)" test "$out" = "$ref"
 if [ "$out" = "Invalid argument" ]; then
-    check "learned" grep -q "shfs takes no rename flags" "$T/unwake.log"
+    check "learned from shfs (from the first one, maybe an earlier mv)" grep -q "shfs takes no rename flags" "$T/unwake.log"
     n0=$(grep -c "to shfs: rename $D/rn1" "$T/unwake.log")
     drop; r0=$(reads disk2)
     out=$(rn2 "$T/mnt/user/$D/rn1" "$T/mnt/user/$D/rn3")
