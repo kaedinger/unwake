@@ -583,7 +583,9 @@ static int cache_get(const std::string& rel, Attr& a) {
     // A file with several names (hard links): a change through one of them - its mode, owner,
     // size, times, a name deleted - changes them all, but fanotify names only the one used and
     // the tree keeps attributes per name. While its disk spins, ask the disk (not shfs: no disk
-    // wakes for it); while it sleeps nothing on it changes, and RAM is right.
+    // wakes for it); while it sleeps nothing on it changes, and RAM is right. Not seen: a link
+    // made straight on the disk to a name RAM shows with one link (only the new name is
+    // reported) - the verifier corrects that one.
     if (b >= (int)g_branches.size() || !g_branches[b]->up) return 1;
     struct stat st;
     if (lstat((g_branches[b]->root + "/" + rel).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return 1;

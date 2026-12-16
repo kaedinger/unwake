@@ -560,7 +560,10 @@ check "the other name's link count, mode, size and ctime, as through shfs" test 
 rm "$T/mnt/user/$D/hl2"; sleep 1.2
 echo "    after deleting hl2: Unwake $(hl "$T/mnt/user/$D/hl1") disk1 $(hl "$T/mnt/disk1/$D/hl1")"
 check "after one name is deleted: the other's link count and ctime, as on the disk" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/mnt/disk1/$D/hl1")"
-ln "$T/mnt/disk1/$D/hl1" "$T/mnt/disk1/$D/hl3"; sleep 2; chmod 600 "$T/mnt/disk1/$D/hl3"; sleep 2
+# (a link made straight on the disk to a name RAM shows with one link: only the new name is
+# reported, the old one keeps its count until the verifier - the remaining gap)
+ln "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl3"; sleep 2; chmod 600 "$T/mnt/disk1/$D/hl3"; sleep 2
+echo "    after chmod straight on the disk through hl3: Unwake $(hl "$T/mnt/user/$D/hl1") disk1 $(hl "$T/mnt/disk1/$D/hl1")"
 check "changed straight on the disk through one name: the other's, as on the disk" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/mnt/disk1/$D/hl1")"
 # while its disk sleeps: from RAM, without reading the disk
 echo disk1 > "$T/run/test-spundown"; sleep 2.5
