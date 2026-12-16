@@ -957,6 +957,7 @@ static void op_setattr(fuse_req_t req, fuse_ino_t ino, struct stat* attr, int to
         r = fd >= 0 ? futimens(fd, ts) : utimensat(v.fd, rp(rel), ts, AT_SYMLINK_NOFOLLOW);
     }
     if (r && changed && errno == ENOENT) {   // not on that disk after all: shfs knows
+        log_debug("setattr " + rel + ": not on " + g_branches[v.b]->name + " after all - to shfs");
         changed = false;
         v = {g_shfs_fd, -1};
         r = 0;
