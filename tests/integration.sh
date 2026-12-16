@@ -574,6 +574,8 @@ check "the results as through shfs" test "$(stat -c '%s %a %u %g %Y %h' "$T/mnt/
 check "and as on the disk" test "$(stat -c '%s %a %u %g %Y' "$T/mnt/disk1/$D/sub/c1")" = "20 600 99 100 $(date -d '2026-01-02 03:04:05' +%s)"
 check "the deleted and renamed names are gone" test ! -e "$T/mnt/user/$D/c2" -a ! -e "$T/mnt/user/$D/c1" -a ! -e "$T/mnt/disk1/$D/c2"
 echo "    folder times: Unwake $(stat -c '%.9Y %.9Z' "$T/mnt/user/$D") disk1 $(stat -c '%.9Y %.9Z' "$T/mnt/disk1/$D")"
+grep "DBG parent_times_now $D" "$T/unwake.log" | tail -5 | sed 's/^/    /'
+( sleep 2; echo "    folder times 2 s later: Unwake $(stat -c '%.9Y %.9Z' "$T/mnt/user/$D") disk1 $(stat -c '%.9Y %.9Z' "$T/mnt/disk1/$D")" )
 check "the folder's times right after" test "$(stat -c '%.9Y %.9Z' "$T/mnt/user/$D")" = "$(stat -c '%.9Y %.9Z' "$T/mnt/disk1/$D")"
 sleep 2.5
 check "counted" test "$(stat_json "d['change_direct'] > 0")" = True
