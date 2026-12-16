@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
   <!ENTITY name       "unwake">
   <!ENTITY author     "kaedinger">
-  <!ENTITY version   "2026.12.13.75009">
+  <!ENTITY version   "2026.12.16.41707">
   <!ENTITY launch     "Utilities/Unwake">
   <!ENTITY releaseURL "https://github.com/kaedinger/unwake/releases/latest/download">
   <!ENTITY pluginURL  "&releaseURL;/unwake.plg">
@@ -20,7 +20,7 @@
 >
 
 <CHANGES>
-### next
+### 2026.12.16.41707
 - fix: Unraid's Mover moved nothing while Unwake ran - every file failed with "Inappropriate ioctl for device" (shfs's own requests are passed on to it now)
 - fix: a folder's times showed the old ones for about a second after a name in it was added, removed or renamed, so tar could report "file changed as we read it" (now re-read right away)
 - ui: the channel switch installs nothing itself (Community Applications review): Switch shows how to install the other channel on the Plugins page, with the URL ready to copy, and opens its Install Plugin tab; Update opens the Plugins page
