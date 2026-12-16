@@ -1014,15 +1014,11 @@ static void parent_times_now(const std::string& dir) {
     auto it = p->entries.find(path_base(dir));
     if (it == p->entries.end()) return;
     Entry& e = it->second;
-    if (!attr_from_branch_wins(e, b) || stat_older(e, st)) {
-        log_debug("DBG parent_times_now " + dir + " b=" + std::to_string(b) + " skipped: wins=" + std::to_string(attr_from_branch_wins(e, b)) + " from=" + std::to_string(e.attr_from) + " older=" + std::to_string(stat_older(e, st)) + " ctime " + std::to_string(e.attr.ctime) + " vs " + std::to_string(st.st_ctim.tv_sec));
-        return;
-    }
+    if (!attr_from_branch_wins(e, b) || stat_older(e, st)) return;
     e.attr.from(st);
     e.has_attr = true;
     e.attr_from = (int8_t)b;
     touch_attr(p);
-    log_debug("DBG parent_times_now " + dir + " b=" + std::to_string(b) + " set ctime " + std::to_string(st.st_ctim.tv_sec));
 }
 
 static void created(fuse_req_t req, fuse_ino_t parent, const std::string& rel, const char* name, int fd,

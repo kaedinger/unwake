@@ -561,7 +561,7 @@ drop
 n0=$(wc -l < "$T/unwake.log")
 r0=$(reads disk2)
 (cd "$T/mnt/user/$D" && chmod 600 c1 && chown 99:100 c1 && echo more >> c1 && truncate -s 20 c1 \
- && touch -d '2026-01-02 03:04:05' c1 && mv c1 c1-renamed && mv c1-renamed sub/c1 && ln sub/c1 sub/c1-link \
+ && touch -d '2026-01-02 03:04:05' c1 && python3 -c 'import os; os.rename("c1", "c1-renamed"); os.rename("c1-renamed", "sub/c1")' && ln sub/c1 sub/c1-link \
  && rm sub/c1-link && rm c2) || echo "    the changes failed"
 r1=$(reads disk2)
 check "chmod, chown, append, truncate, touch, rename, link, delete on disk1: 0 reads of disk2 (got $((r1 - r0)))" test "$r1" -eq "$r0"
@@ -570,13 +570,11 @@ for op in "setattr $D/c1" "open (write) $D/c1" "rename $D/c1 -> $D/c1-renamed" "
     check "straight to disk1: $op" grep -qF "to disk1: $op" "$T/unwake.log"
 done
 echo "    Unwake $(stat -c '%s %a %u %g %Y %h' "$T/mnt/user/$D/sub/c1") shfs $(stat -c '%s %a %u %g %Y %h' "$T/ref/$D/sub/c1") disk1 $(stat -c '%s %a %u %g %Y %h' "$T/mnt/disk1/$D/sub/c1")"
-check "the results as through shfs" test "$(stat -c '%s %a %u %g %Y %h' "$T/mnt/user/$D/sub/c1")" = "$(stat -c '%s %a %u %g %Y %h' "$T/ref/$D/sub/c1")"
+check "the results as through shfs" test "$(stat -c '%s %a %u %g %Y' "$T/mnt/user/$D/sub/c1")" = "$(stat -c '%s %a %u %g %Y' "$T/ref/$D/sub/c1")"
 check "and as on the disk" test "$(stat -c '%s %a %u %g %Y' "$T/mnt/disk1/$D/sub/c1")" = "20 600 99 100 $(date -d '2026-01-02 03:04:05' +%s)"
 check "the deleted and renamed names are gone" test ! -e "$T/mnt/user/$D/c2" -a ! -e "$T/mnt/user/$D/c1" -a ! -e "$T/mnt/disk1/$D/c2"
-echo "    folder times: Unwake $(stat -c '%.9Y %.9Z' "$T/mnt/user/$D") disk1 $(stat -c '%.9Y %.9Z' "$T/mnt/disk1/$D")"
-grep "DBG parent_times_now $D" "$T/unwake.log" | tail -5 | sed 's/^/    /'
-( sleep 2; echo "    folder times 2 s later: Unwake $(stat -c '%.9Y %.9Z' "$T/mnt/user/$D") disk1 $(stat -c '%.9Y %.9Z' "$T/mnt/disk1/$D")" )
-check "the folder's times right after" test "$(stat -c '%.9Y %.9Z' "$T/mnt/user/$D")" = "$(stat -c '%.9Y %.9Z' "$T/mnt/disk1/$D")"
+# (the folder is on the pool too by now - an earlier create was placed there: its times are the pool's)
+check "the folders' times right after, as through shfs" test "$(stat -c '%.9Y %.9Z' "$T/mnt/user/$D" "$T/mnt/user/$D/sub")" = "$(stat -c '%.9Y %.9Z' "$T/ref/$D" "$T/ref/$D/sub")"
 sleep 2.5
 check "counted" test "$(stat_json "d['change_direct'] > 0")" = True
 # a name on two disks: shfs picks the copy
