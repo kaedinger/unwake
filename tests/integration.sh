@@ -547,6 +547,21 @@ sleep 1.2
 echo new > "$T/mnt/cache/$D/times-direct"; sleep 0.3
 check "folder times 0.3 s after a create straight on the pool" test "$(dirtimes "$T/mnt/user/$D")" = "$(dirtimes "$T/mnt/cache/$D")"
 rm "$T/mnt/cache/$D/times-direct"; sleep 2
+say "hard links: a change through one name shows on the others (default settings)"
+D=media/movies/disk1-only
+echo hl > "$T/mnt/disk1/$D/hl1"; sleep 2
+hl() { for f in "$@"; do printf '%s ' "$(stat -c '%h %a %s %.9Z' "$f")"; done; }
+ln "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl2"
+stat "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl2" >/dev/null     # both names in RAM
+chmod 640 "$T/mnt/user/$D/hl2"; echo more >> "$T/mnt/user/$D/hl2"
+echo "    after chmod and a write through hl2: Unwake $(hl "$T/mnt/user/$D/hl1") shfs $(hl "$T/ref/$D/hl1")"
+check "the other name's link count, mode, size and ctime, as through shfs" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/ref/$D/hl1")"
+rm "$T/mnt/user/$D/hl2"
+echo "    after deleting hl2: Unwake $(hl "$T/mnt/user/$D/hl1") shfs $(hl "$T/ref/$D/hl1")"
+check "after one name is deleted: the other's link count and ctime, as through shfs" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/ref/$D/hl1")"
+ln "$T/mnt/disk1/$D/hl1" "$T/mnt/disk1/$D/hl3"; sleep 2; chmod 600 "$T/mnt/disk1/$D/hl3"; sleep 2
+check "changed straight on the disk through one name: the other's, as on the disk" test "$(hl "$T/mnt/user/$D/hl1")" = "$(hl "$T/mnt/disk1/$D/hl1")"
+rm -f "$T/mnt/user/$D/hl1" "$T/mnt/user/$D/hl3"
 # atime: a read changes it without any other event (relatime: once it's older than a day)
 F=media/shows/ep-disk1-2.mkv
 touch -a -d '3 days ago' "$T/mnt/disk1/$F"; sleep 2
