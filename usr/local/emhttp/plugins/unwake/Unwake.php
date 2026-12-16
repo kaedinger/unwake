@@ -102,6 +102,8 @@ dt.uw-share-name { text-align: right; font-weight: normal; }
 #uw-channel .fa-info-circle { cursor: pointer; }
 #uw-channel .switch-button-label { white-space: nowrap; font-size: inherit; }
 #uw-channel #uw-ch-go { margin: 0; padding: 0 1em; height: auto; min-width: 0; line-height: 1.8; font-size: .9em; }
+/* the URL in the channel dialog: one line, fit_one_line() sizes it in the browser when the dialog opens */
+.sweet-alert .uw-ch-url { display: inline-block; white-space: nowrap; user-select: all; }
 
 .uw-reset { font-size: 1.35em; color: #f5a623; opacity: 0.8; cursor: pointer; line-height: 1; display: inline-flex; align-items: center; user-select: none; }
 .uw-reset:hover { opacity: 1; }
@@ -393,6 +395,19 @@ if ($us_installed || $us_hint):
     if (!ok && navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text); ok = true; }
     return ok;
   }
+  // measured live in the browser, as the dialog shows it: shrink el's font in 0.5 px steps until it fits
+  // its parent's width on one line; below min_px let it wrap instead. Any element, font or window width.
+  function fit_one_line(el, min_px) {
+    if (!el || !el.offsetParent) return;                     // not shown (yet)
+    var w = el.parentNode.clientWidth, px = parseFloat(getComputedStyle(el).fontSize);
+    while (el.offsetWidth > w && px > min_px) el.style.fontSize = (px -= 0.5) + 'px';
+    if (el.offsetWidth > w) { el.style.whiteSpace = 'normal'; el.style.wordBreak = 'break-all'; }
+  }
+  function fit_url() {
+    var u = $('.sweet-alert .uw-ch-url')[0];
+    fit_one_line(u, 10);
+    requestAnimationFrame(function () { fit_one_line(u, 10); });   // again once the dialog is laid out
+  }
   window.uwChannelCopy = function (el) {
     var ok = copy(dat[target()].url);
     $(el).html(ok ? "<i class='fa fa-check'></i> Copied" : "Select the URL and copy it");
@@ -400,9 +415,9 @@ if ($us_installed || $us_hint):
   };
   function note(t) {
     var s = dat.stable.version, b = dat.beta.version, v = t === 'beta' ? b : s;
-    var how = "Unwake doesn't install other versions itself. Install <b>v" + esc(v) + "</b> on the Plugins page, " +
-      "tab <i>Install Plugin</i>, with this URL:<br>" +
-      "<code style='user-select:all;word-break:break-all'>" + esc(dat[t].url) + "</code><br>" +
+    var how = "Unwake doesn't install other versions itself. Install <em>v" + esc(v) + "</em> on the Plugins page, " +
+      "tab <em>Install Plugin</em>, with this URL:<br><br>" +
+      "<code class='uw-ch-url'>" + esc(dat[t].url) + "</code><br>" +
       "<a href='#' onclick='return uwChannelCopy(this)'><i class='fa fa-clipboard'></i> Copy URL</a><br><br>";
     var more = "<a href='" + DOC + "' target='_blank' rel='noopener'>More in the README</a>";
     if (t === 'beta') {
@@ -416,9 +431,9 @@ if ($us_installed || $us_hint):
     var down = base(ins.version) > s, same = base(ins.version) === s;
     return how +
       (down || same ? "Your v" + esc(ins.version) + " is " + (down ? "newer than" : "the same version as") +
-        " this stable release: tick <b>Force Install</b> next to the URL.<br><br>" : "") +
+        " this stable release:<br>tick <em>Force Install</em> next to the URL.<br><br>" : "") +
       "From then on, the Plugins page only offers you stable releases as updates.<br><br>" +
-      (down ? "<b>This is a downgrade.</b> Settings that only exist in the beta are dropped " +
+      (down ? "<em>This is a downgrade.</em> Settings that only exist in the beta are dropped " +
               "the next time you save, and come back with their defaults if you switch to beta again.<br><br>" : "") +
       more;
   }
@@ -435,6 +450,7 @@ if ($us_installed || $us_hint):
       copy(dat[t].url);   // ready to paste there
       plugins('tab2');
     });
+    fit_url();
   });
   sw.switchButton({ labels_placement: 'both', checked: ins.channel === 'beta', clear: false,
                     off_label: label('STABLE', 'stable'), on_label: label('BETA', 'beta') });
