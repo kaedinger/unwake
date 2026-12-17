@@ -286,11 +286,14 @@ function status_view($st) {
     $cards = '';
     foreach ($st['branches'] ?? [] as $b) {
         $ssd = empty($b['rotational']);
+        // where the Verify section shows, its folder count: the live one (dirs) moves on after a pass,
+        // and two numbers for the same disk look like a mistake
+        $n = $beta && !empty($st['verifying']) && !empty($b['verify']['total']) ? $b['verify']['total'] : $b['dirs'];
         if (!empty($b['untracked'])) $state = '<span class="red-text">changes can\'t be watched</span>';
         elseif (!empty($b['harvesting'])) $state = 'reading its folders now';
         elseif ($beta && !empty($b['harvested']) && ($b['verify']['done_at'] ?? 0) > ($b['harvested_at'] ?? 0))
-            $state = fmt_count($b['dirs']) . ' folders, verified ' . fmt_when($b['verify']['done_at']);
-        elseif (!empty($b['harvested'])) $state = fmt_count($b['dirs']) . ' folders, read ' . fmt_when($b['harvested_at']) .
+            $state = fmt_count($n) . ' folders, verified ' . fmt_when($b['verify']['done_at']);
+        elseif (!empty($b['harvested'])) $state = fmt_count($n) . ' folders, read ' . fmt_when($b['harvested_at']) .
                                                   ' in ' . fmt_dur($b['harvest_ms']);
         else $state = $b['up'] ? 'waiting' : 'read when it next spins up';
         $cards .= '<div class="uw-disk-row"><span class="uw-disk-name">' . spin_mark(!empty($b['up']), $ssd) . ' ' .
