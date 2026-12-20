@@ -21,13 +21,13 @@
 
 <CHANGES>
 ### next
+- fix: with "Permit exclusive shares" on, Unraid no longer saw any share as exclusive while Unwake ran (Unwake showed them as folders, not as shfs's link to the pool); exclusive shares are links again, so their files go to the pool without Unwake or shfs in between
 - ui: Disks and Pools shows the same folder count as the Verify section, where that is shown
 
 ### 2026.12.16.48174-beta
 - feat: new setting Change Existing Files (CHANGE_PATH, off by default): deleting, renaming, linking, changing permissions, owner or times of, and writing to a file or folder that exactly one disk holds go straight to that disk, so shfs doesn't wake the other disks looking for it; in shares that live on an SSD pool only, deletes, renames and links go straight to the pool. New files and folders are still placed by shfs
 - fix: a file with several names (hard links) showed old attributes under its other names after a change through one of them - mode, owner, size, times, link count (now read from its disk while that spins)
 - fix: a rename with flags (mv tries one first) went to shfs, which looked the new name up on every disk only to refuse it; once shfs has refused one, Unwake gives its answer itself
-- fix: with "Permit exclusive shares" on, Unraid no longer saw any share as exclusive while Unwake ran (Unwake showed them as folders, not as shfs's link to the pool); exclusive shares are links again, so their files go to the pool without Unwake or shfs in between
 
 ### 2026.12.16.41707
 - fix: Unraid's Mover moved nothing while Unwake ran - every file failed with "Inappropriate ioctl for device" (shfs's own requests are passed on to it now)
