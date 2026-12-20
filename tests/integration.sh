@@ -62,11 +62,19 @@ setup() {
     # appdata: pool-only by its settings, but with leftovers on disk2
     mkdir -p "$T/mnt/cache/appdata/app" "$T/mnt/disk2/appdata/old-leftover"
     printf 'shareUseCache="only"\nshareCachePool="cache"\n' > "$T/shares/appdata.cfg"
+    # excl: one of Unraid's exclusive shares ("Permit exclusive shares" on, pool only, nothing on
+    # the array). shfs shows it as a symlink to the pool; here a branch in front of mergerfs that
+    # only holds that link (NC: nothing is created there)
+    mkdir -p "$T/mnt/cache/excl/data" "$T/links"
+    echo exclusive > "$T/mnt/cache/excl/data/f.txt"
+    printf 'shareUseCache="only"\nshareCachePool="cache"\n' > "$T/shares/excl.cfg"
+    printf 'shareUserExclusive="yes"\n' > "$T/share.cfg"
+    ln -s "$T/mnt/cache/excl" "$T/links/excl"
     chown -R 99:100 "$T/mnt/disk1/media" "$T/mnt/disk2/media" "$T/mnt/cache"
     sync
 
     local opts="allow_other,use_ino,cache.files=off,category.create=ff,minfreespace=0,dropcacheonclose=false"
-    local branches="$T/mnt/cache:$T/mnt/disk1:$T/mnt/disk2"
+    local branches="$T/links=NC:$T/mnt/cache:$T/mnt/disk1:$T/mnt/disk2"
     mergerfs -o "$opts" "$branches" "$T/mnt/user"
     mergerfs -o "$opts" "$branches" "$T/ref"
     cat > "$T/unwake.cfg" <<EOF
@@ -301,7 +309,7 @@ rm -f "$T/run/test-spundown"; sleep 2.5
 say "detection"
 check "caching stays on with a tmpfs mount below a disk" test "$(stat_json "d['caching']")" = 1
 check "that mount is passed through" grep -q 'Not cached: media/tmpmnt' "$T/unwake.log"
-check "SSD-pool-only share passed through" grep -q 'Passed to shfs, not kept in RAM: docs, excluded$' "$T/unwake.log"
+check "SSD-pool-only share passed through" grep -q 'Passed to shfs, not kept in RAM: docs, excl, excluded$' "$T/unwake.log"
 check "SSD-pool-only share with leftovers on an array disk kept in RAM" grep -q 'appdata lives on an SSD pool, but disk2 holds folders of it - kept in RAM' "$T/unwake.log"
 check "status reports why" test "$(stat_json "d['pool_only']['appdata']['on']")" = "['disk2']"
 
@@ -487,6 +495,16 @@ check "pool-only share: attributes as through shfs" test "$(stat -c '%s %a %Y' "
 check "pool-only share: location from the pool" test "$(getfattr --absolute-names --only-values -n system.LOCATION "$T/mnt/user/docs/notes/n6.txt")" = cache
 check "share name from RAM: mtime after a change in its top folder" bash -c "touch '$T/mnt/cache/docs/top-new'; sleep 2; test \"\$(stat -c %Y '$T/mnt/user/docs')\" = \"\$(stat -c %Y '$T/ref/docs')\""
 rm -f "$T/mnt/cache/docs/top-new"
+# an exclusive share: shown as the link shfs shows (emhttpd marks a share exclusive only if
+# /mnt/user/<share> is one), and what's in it goes past Unwake to the pool (issue #5)
+s0=$(grep -c 'excl/data' "$T/unwake.log")
+check "exclusive share: a link, as shfs shows it" test -L "$T/mnt/user/excl"
+check "exclusive share: the link points to the pool" test "$(readlink "$T/mnt/user/excl")" = "$T/mnt/cache/excl"
+check "exclusive share: a link in the listing too" test "$(find "$T/mnt/user" -maxdepth 1 -name excl -type l | wc -l)" = 1
+check "exclusive share: its files through the link" test "$(cat "$T/mnt/user/excl/data/f.txt")" = exclusive
+check "exclusive share: nothing in it reaches Unwake" test "$(grep -c 'excl/data' "$T/unwake.log")" -eq "$s0"
+check "exclusive share: logged" grep -q 'excl is an exclusive share' "$T/unwake.log"
+check "pool-only share shfs shows as a folder stays a folder" bash -c "test -d '$T/mnt/user/docs' && test ! -L '$T/mnt/user/docs'"
 # a folder that exists on disk1 gets made on the pool too (Unspin promoting a file, the Mover):
 # its new slice there is empty at birth, so known; and a file on the pool opens straight
 # there - shfs looks at the pools first
@@ -675,7 +693,7 @@ echo "  page-info: $pi" | cut -c1-300
 check "page-info: an invalid value as the default, with the warning" test "$(pij "d['settings']['LOG_LEVEL']")" = info -a "$(pij "len(d['warnings'])")" = 1
 check "page-info: the trim size fitted below the max size" test "$(pij "d['settings']['LOG_TRIM_SIZE_MB']")" = 2
 check "page-info: a setting not saved has its default" test "$(pij "d['settings']['VERIFY_RATE']")" = "$(grep -o '^VERIFY_RATE="[0-9]*"' "$DEFAULTS" | grep -o '[0-9]*')"
-check "page-info: the SSD-pool-only shares, by their settings" test "$(pij "','.join(d['pool_only'])")" = "appdata,docs"
+check "page-info: the SSD-pool-only shares, by their settings" test "$(pij "','.join(d['pool_only'])")" = "appdata,docs,excl"
 check "page-info: the limits the help texts name" test "$(pij "sorted(d['limits'])")" = "['trim_after_names', 'trim_every_s', 'verify_confirm_s']"
 check "page-info writes no run files" test ! -e "$T/run2"
 mkdir -p "$T/run2"

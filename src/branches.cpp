@@ -208,8 +208,39 @@ std::vector<std::string> pool_only_shares() {
     return out;
 }
 
+// Unraid's exclusive shares ("Permit exclusive shares" in Global Share Settings): a share
+// kept on one pool with nothing behind it (shareUseCache "only") and nothing on the array is
+// shown by shfs as a symlink to /mnt/<pool>/<share>, so its I/O skips FUSE. emhttpd calls a
+// share exclusive only if /mnt/user/<share> is that link. These are the shares that may be
+// one; shfs has the last word (NFS export, its own checks), so fs.cpp asks it.
+static std::vector<std::string> _exclusive_ok;      // sorted
+
+static std::vector<std::string> exclusive_settings() {
+    std::vector<std::string> out;
+    auto dir = g_cfg.shares_dir;
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    auto slash = dir.rfind('/');
+    auto global = (slash == std::string::npos ? std::string(".") : dir.substr(0, slash)) + "/share.cfg";
+    if (read_ini(global)[""]["shareUserExclusive"] != "yes") return out;
+    for (auto& share : pool_only_shares())
+        if (read_ini(g_cfg.shares_dir + "/" + share + ".cfg")[""]["shareUseCache"] == "only") out.push_back(share);
+    return out;
+}
+
+bool exclusive_candidate(const std::string& share) {
+    std::lock_guard<std::mutex> l(_pool_mu);
+    if (!std::binary_search(_exclusive_ok.begin(), _exclusive_ok.end(), share)) return false;
+    auto it = _pool_state.find(share);
+    return it != _pool_state.end() && it->second.first && it->second.second.empty();
+}
+
 void apply_exclusions() {
     _pool_only = pool_only_shares();
+    auto ex = exclusive_settings();
+    {
+        std::lock_guard<std::mutex> l(_pool_mu);
+        _exclusive_ok = ex;
+    }
     recompute_exclusions();
 }
 
