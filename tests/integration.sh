@@ -66,6 +66,7 @@ setup() {
     # the array). shfs shows it as a symlink to the pool; here a branch in front of mergerfs that
     # only holds that link (NC: nothing is created there)
     mkdir -p "$T/mnt/cache/excl/data" "$T/links"
+    mount -t tmpfs -o size=1m tmpfs "$T/links"   # its own file system: /tmp's free space moves, and mergerfs adds it to every share's
     echo exclusive > "$T/mnt/cache/excl/data/f.txt"
     printf 'shareUseCache="only"\nshareCachePool="cache"\n' > "$T/shares/excl.cfg"
     printf 'shareUserExclusive="yes"\n' > "$T/share.cfg"
