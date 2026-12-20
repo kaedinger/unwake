@@ -723,6 +723,7 @@ r1=$(reads disk2)
 check "harvester leaves the sleeping disk alone (disk2 reads: $((r1 - r0)))" test "$r1" -eq "$r0"
 check "while the awake disks are harvested" test "$(stat_json "[b['harvested'] for b in d['branches'] if b['name']=='disk1'][0]")" = 1
 check "listing correct while disk2 sleeps (passthrough)" same_listing
+check "exclusive share a link while disk2 sleeps (its top level not read yet)" test -L "$T/mnt/user/excl"
 rm -f "$T/run/test-spundown"
 sleep 2.5
 check "spin-up is logged with what Unwake passed to shfs before it" grep -q 'disk2 spun up - Unwake passed [0-9]* request' "$T/unwake.log"

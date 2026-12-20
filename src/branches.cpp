@@ -230,8 +230,10 @@ static std::vector<std::string> exclusive_settings() {
 bool exclusive_candidate(const std::string& share) {
     std::lock_guard<std::mutex> l(_pool_mu);
     if (!std::binary_search(_exclusive_ok.begin(), _exclusive_ok.end(), share)) return false;
+    // no known array disk holds it; disks not read yet (asleep since the start) don't hold it up:
+    // shfs decides, and finds the share's own name on the pool, without looking at a disk
     auto it = _pool_state.find(share);
-    return it != _pool_state.end() && it->second.first && it->second.second.empty();
+    return it != _pool_state.end() && it->second.second.empty();
 }
 
 void apply_exclusions() {

@@ -564,8 +564,8 @@ static void reply_negative(fuse_req_t req) {
 
 // A share shfs shows as a symlink (Unraid's exclusive shares, see exclusive_candidate): shown
 // the same, so emhttpd still sees it as exclusive and the kernel follows the link to the pool,
-// past Unwake and shfs. Asked of shfs only for shares that may be one (nothing on the array:
-// no disk to wake), at most every few seconds per share.
+// past Unwake and shfs. Asked of shfs only for shares that may be one (on a pool, none of it on
+// a known array disk: shfs finds the name on the pool), at most every few seconds per share.
 static bool shfs_link(const std::string& name, struct stat& st) {
     if (name.empty() || name.find('/') != std::string::npos || !exclusive_candidate(name)) return false;
     struct Known { time_t at; bool link; struct stat st; };
