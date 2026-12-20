@@ -610,11 +610,43 @@ static void reply_negative(fuse_req_t req) {
     fuse_reply_entry(req, &e);
 }
 
+// A share shfs shows as a symlink (Unraid's exclusive shares, see exclusive_candidate): shown
+// the same, so emhttpd still sees it as exclusive and the kernel follows the link to the pool,
+// past Unwake and shfs. Asked of shfs only for shares that may be one (on a pool, none of it on
+// a known array disk: shfs finds the name on the pool), at most every few seconds per share.
+static bool shfs_link(const std::string& name, struct stat& st) {
+    if (name.empty() || name.find('/') != std::string::npos || !exclusive_candidate(name)) return false;
+    struct Known { time_t at; bool link; struct stat st; };
+    static std::mutex mu;
+    static std::unordered_map<std::string, Known> known;
+    time_t now = time(nullptr);
+    {
+        std::lock_guard<std::mutex> l(mu);
+        auto it = known.find(name);
+        if (it != known.end() && now - it->second.at < 5) {
+            st = it->second.st;
+            return it->second.link;
+        }
+    }
+    struct stat s;
+    bool link = fstatat(g_shfs_fd, name.c_str(), &s, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(s.st_mode);
+    std::lock_guard<std::mutex> l(mu);
+    auto it = known.find(name);
+    bool was = it != known.end() && it->second.link;
+    if (link != was) log_info(name + (link ? " is an exclusive share (shfs shows it as a link to its pool): shown as that link"
+                                           : " is no longer shown by shfs as a link (exclusive share): shown as a folder"));
+    known[name] = {now, link, s};
+    if (link) st = s;
+    return link;
+}
+
 // 1 = known (a filled), 0 = known absent, -1 = unknown
 static int cache_get(const std::string& rel, Attr& a) {
     // a share's own entry in the root is kept current for every share, also those passed on
     bool top = rel.find('/') == std::string::npos;
     if (rel.empty() || !g_caching || (!top && !caching_for(rel))) return -1;
+    struct stat ls;
+    if (top && shfs_link(rel, ls)) { a.from(ls); return 1; }
     int b;
     {
         std::shared_lock<std::shared_mutex> l(g_tree.mu);
@@ -1004,7 +1036,8 @@ static void op_readlink(fuse_req_t req, fuse_ino_t ino) {
     std::string rel;
     if (!path_of(ino, rel)) return (void)fuse_reply_err(req, ENOENT);
     char buf[PATH_MAX + 1];
-    auto v = via(rel);
+    // a share's own name: a link only as shfs shows it (an exclusive share), never the pool's folder
+    auto v = rel.find('/') == std::string::npos ? Via{g_shfs_fd, -1} : via(rel);
     note_via("readlink", rel, v);
     auto n = readlinkat(v.fd, rp(rel), buf, sizeof buf - 1);
     if (n < 0) return (void)fuse_reply_err(req, errno);
@@ -1488,6 +1521,14 @@ static void op_opendir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info* fi
         }
         if (!hit) snap = tree_snap(rel);    // the folder is made in the tree only if the listing holds
     }
+    if (hit && rel.empty())
+        for (size_t i = 2; i < dh->ents.size(); i++) {
+            struct stat ls;
+            if (!shfs_link(dh->ents[i].name, ls)) continue;
+            dh->ents[i].dtype = DT_LNK;
+            dh->ents[i].attr.from(ls);
+            dh->ents[i].has_attr = true;
+        }
     if (hit) { g_stats.readdir_hit++; log_debug("readdir hit " + (rel.empty() ? "/" : rel) + by()); }
     else {
         g_stats.readdir_miss++;

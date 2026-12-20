@@ -260,6 +260,7 @@ void  recompute_exclusions();            // SSD-pool-only shares: passed through
 int pool_branch_of(const std::string& share);   // the pool a pool-only share is reached on directly, or -1
 std::string pool_only_json();            // {"share": {"known": 0|1, "on": ["disk2"]}}
 std::vector<std::string> pool_only_shares();   // by their share settings, sorted
+bool exclusive_candidate(const std::string& share);   // could be one of Unraid's exclusive shares now
 
 // ---------------------------------------------------------------------------
 // Verifier (verify.cpp): compares the tree with the disks, slowly, while they spin
