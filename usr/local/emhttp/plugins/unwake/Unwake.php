@@ -65,11 +65,13 @@ dt.uw-has-help { cursor: help; user-select: none; }
 }
 .uw-grid {
   display: grid; justify-content: space-between; width: var(--uw-col); max-width: 100%;
-  column-gap: 16px; row-gap: 2px; margin: 8px 0 4px;
+  column-gap: 12px; row-gap: 2px; margin: 8px 0 4px;
 }
-.uw-grid > span { white-space: nowrap; }
-.uw-grid-2 { grid-template-columns: auto auto; }
-.uw-grid-4 { grid-template-columns: auto auto auto auto; }
+/* never wider than the settings column: the labels wrap when the numbers grow, the numbers don't */
+.uw-grid > span { white-space: nowrap; text-align: right; }
+.uw-grid-2 { grid-template-columns: minmax(0, 1fr) auto; }
+.uw-grid-4 { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+.uw-grid-2 > span:nth-child(odd), .uw-grid-4 > span:nth-child(4n+1) { white-space: normal; text-align: left; }
 .uw-grid-4 > span:nth-child(-n+4) { opacity: 0.7; }
 
 /* Disks and pools */

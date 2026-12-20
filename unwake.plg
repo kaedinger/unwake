@@ -21,6 +21,7 @@
 
 <CHANGES>
 ### next
+- ui: the tables under Cache and Served from RAM no longer reach past the settings column when their numbers grow (labels wrap, numbers right-aligned)
 - fix: a file with several names (hard links) showed old attributes under its other names after a change through one of them - mode, owner, size, times, link count (now read from its disk while that spins)
 - fix: a rename with flags (mv tries one first) went to shfs, which looked the new name up on every disk only to refuse it; once shfs has refused one, Unwake gives its answer itself
 - fix: with "Permit exclusive shares" on, Unraid no longer saw any share as exclusive while Unwake ran (Unwake showed them as folders, not as shfs's link to the pool); exclusive shares are links again, so their files go to the pool without Unwake or shfs in between
