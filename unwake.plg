@@ -20,6 +20,10 @@
 >
 
 <CHANGES>
+### next
+- fix: Unwake's files in /var/run/unwake and its logs could be changed by any user on the server, and "Who uses it?" could be made to run a command as root through one of them; only root can change them now (Community Applications review)
+- fix: shfs's own requests (the Mover's file move) reached shfs as root whoever sent them; they arrive with the sender's user and groups now
+
 ### 2026.12.20.48736
 - fix: with "Permit exclusive shares" on, Unraid no longer saw any share as exclusive while Unwake ran (Unwake showed them as folders, not as shfs's link to the pool); exclusive shares are links again, so their files go to the pool without Unwake or shfs in between
 - fix: a file with several names (hard links) showed old attributes under its other names after a change through one of them - mode, owner, size, times, link count (now read from its disk while that spins)
