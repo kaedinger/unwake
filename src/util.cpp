@@ -30,7 +30,7 @@ void log_open(const std::string& file) {
     std::lock_guard<std::mutex> l(_log_mu);
     if (_log) fclose(_log);
     _log_file = file;
-    _log = fopen(file.c_str(), "a");
+    _log = append_file(file);
 }
 
 // The file at the path isn't ours any more (the other process - supervisor or worker - cut
@@ -41,7 +41,7 @@ static void log_follow_locked() {
     if (stat(_log_file.c_str(), &st) == 0 && fstat(fileno(_log), &cur) == 0 &&
         st.st_ino == cur.st_ino && st.st_dev == cur.st_dev) return;
     fclose(_log);
-    _log = fopen(_log_file.c_str(), "a");
+    _log = append_file(_log_file);
 }
 
 void log_follow() {
@@ -55,7 +55,7 @@ static void log_trim_locked() {
     if (st.st_size <= g_cfg.log_max_mb * 1024 * 1024) return;
     if (cut_to_tail(_log_file, g_cfg.log_trim_mb * 1024 * 1024) && _log) {
         fclose(_log);
-        _log = fopen(_log_file.c_str(), "a");
+        _log = append_file(_log_file);
     }
 }
 
@@ -189,6 +189,16 @@ long proc_status(const std::string& file, const char* key) {
     while (std::getline(f, line))
         if (!line.compare(0, n, key)) return atol(line.c_str() + n);
     return 0;
+}
+
+FILE* append_file(const std::string& path) {
+    int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return nullptr;
+    struct stat st;     // one an older version left writable by others
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 022)) fchmod(fd, st.st_mode & 0755);
+    FILE* f = fdopen(fd, "a");
+    if (!f) close(fd);
+    return f;
 }
 
 bool replace_file(const std::string& path, const std::string& tmp, const std::string& s) {

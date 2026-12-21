@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <memory>
 #include <condition_variable>
@@ -95,9 +96,11 @@ std::unordered_map<std::string, IniSection> read_ini(const std::string& file);
 struct MountInfo { int id = -1; unsigned major = 0, minor = 0; std::string mountpoint, fstype, source; };
 std::vector<MountInfo> mountinfo();
 long proc_status(const std::string& file, const char* key);   // "Tgid:" etc. of /proc/<pid>/status, 0 if absent
-// Cut a log file down to its newest keep bytes (whole lines), marker first; false: left as it was
 // replaces path whole, mode 0644 whatever the umask (the worker runs with umask 0)
 bool replace_file(const std::string& path, const std::string& tmp, const std::string& s);
+// opens path for appending, created 0644 whatever the umask; nullptr if it can't
+FILE* append_file(const std::string& path);
+// Cut a log file down to its newest keep bytes (whole lines), marker first; false: left as it was
 bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker = "");
 // this thread's name in /proc/<pid>/task/<tid>/comm (15 characters at most), so tools like
 // Unspin tell a request thread (uw-req) from a background one; the main thread stays "unwaked".

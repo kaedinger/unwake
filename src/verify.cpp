@@ -68,8 +68,10 @@ static void vlog(const std::string& text) {
     struct stat st;
     if (stat(g_cfg.verify_log.c_str(), &st) == 0 && st.st_size > LOG_MAX)
         cut_to_tail(g_cfg.verify_log, LOG_KEEP, "(older entries cut)\n");
-    std::ofstream out(g_cfg.verify_log, std::ios::app);
-    out << fmt_time(time(nullptr)) << " " << text << "\n";
+    if (FILE* f = append_file(g_cfg.verify_log)) {
+        fprintf(f, "%s %s\n", fmt_time(time(nullptr)).c_str(), text.c_str());
+        fclose(f);
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -135,6 +135,7 @@ setup
 check "mergerfs mounted as the shfs stand-in" test "$(top_fstype)" = "fuse.mergerfs"
 
 say "start"
+: > "$T/unwake.log"; chmod 666 "$T/unwake.log"   # as an older version could leave it
 check "unwaked starts and mounts on top" start_unwake
 check "top mount is fuse.unwake" test "$(top_fstype)" = "fuse.unwake"
 grep -E 'File data|Branch|Watching' "$T/unwake.log" | sed 's/^/  log: /'
@@ -662,6 +663,7 @@ sed 's/^/  verify: /' "$T/verify.log" | head -20
 check "planted ghost found" grep -q '"planted-ghost": ghost' "$T/verify.log"
 check "planted missing name found" grep -q '"ep-disk2-17.mkv": missing' "$T/verify.log"
 check "planted wrong size found" grep -q '"ep-disk1-5.mkv": size RAM' "$T/verify.log"
+check "log files are not writable by others (the old one's mode is fixed)" test "$(stat -c %a "$T/verify.log" "$T/unwake.log" | sort -u)" = 644
 check "repaired: listing equals shfs" same_listing
 check "repaired: size as on the disk" test "$(stat -c %s "$T/mnt/user/media/shows/ep-disk1-5.mkv")" = "$(stat -c %s "$T/mnt/disk1/media/shows/ep-disk1-5.mkv")"
 check "this pass on the status: 3 found, 3 repaired, none pending" test "$(vsum found).$(vsum repaired).$(vsum pending)" = "3.3.0"
