@@ -24,6 +24,7 @@ check() { local what="$1"; shift; if "$@"; then ok "$what"; else fail "$what"; f
 
 cleanup() {
     pkill -f "$BIN" 2>/dev/null; sleep 1; pkill -9 -f "$BIN" 2>/dev/null
+    pkill -f "$T/ioctl-fs" 2>/dev/null
     for _ in 1 2 3; do for m in $(awk -v t="$T" '$2 ~ "^"t {print $2}' /proc/mounts | sort -r); do umount -l "$m" 2>/dev/null; done; done
     for l in $(losetup -a | grep "$T" | cut -d: -f1); do losetup -d "$l"; done
     rm -rf "$T"
@@ -930,6 +931,40 @@ check "after the upgrade every mark watches closes, and no read()s" all_masks 0x
 check "the log says the events changed" grep -q 'watched for the events of another version' "$T/unwake.log"
 check "a read's atime reaches RAM again" read_atime_kept
 kill "$SUP"; wait "$SUP" 2>/dev/null
+
+say "an ioctl reaches shfs as its caller, not as root"
+# ioctl-fs stands in for shfs: it answers with the user, the group, and whether group 4242 is
+# among the other groups of whoever sent the ioctl. A second Unwake runs on top of it.
+LP=${LIBFUSE_PREFIX:-build/libfuse3}
+for LL in "$LP/lib/x86_64-linux-gnu" "$LP/lib64" "$LP/lib"; do [ -e "$LL/libfuse3.a" ] && break; done
+mkdir -p "$T/rec" "$T/run3"
+if gcc -O2 -o "$T/ioctl-fs" tests/ioctl-fs.c -I"$LP/include/fuse3" -L"$LL" -Wl,-Bstatic -lfuse3 -Wl,-Bdynamic -lpthread -ldl; then
+    "$T/ioctl-fs" "$T/rec" & REC=$!
+    for _ in $(seq 1 50); do grep -q " $T/rec fuse" /proc/mounts && break; sleep 0.1; done
+    "$BIN" --mountpoint "$T/rec" --config "$T/unwake.cfg" --defaults "$DEFAULTS" --log "$T/unwake-rec.log" --verify-log "$T/verify-rec.log" \
+           --run-dir "$T/run3" --shares-dir "$T/shares" --branch "disk1=$T/mnt/disk1" & RSUP=$!
+    for _ in $(seq 1 50); do [ -f "$T/run3/ready" ] && break; sleep 0.2; done
+    check "a second Unwake starts on top of the stand-in" bash -c "test -f '$T/run3/ready' && grep -q ' $T/rec fuse.unwake' /proc/mounts"
+    ask='import os, fcntl, sys; fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY); print(*(fcntl.ioctl(fd, 0xe000 | n) for n in (1, 2, 3)))'
+    as_user() { setpriv --reuid=65534 --regid=65534 --groups=4242 python3 -c "$ask" "$T/rec" 2>&1; }
+    as_root() { python3 -c "$ask" "$T/rec" 2>&1; }
+    u=$(as_user); r=$(as_root)
+    echo "  user: $u, root: $r"
+    check "a user's ioctl arrives as that user, its group and its other groups" test "$u" = "65534 65534 1"
+    check "root's arrives as root" test "$r" = "0 0 0"
+    bad=0
+    for _ in $(seq 1 20); do
+        [ "$(as_user)" = "65534 65534 1" ] || bad=$((bad + 1))
+        [ "$(as_root)" = "0 0 0" ] || bad=$((bad + 1))
+    done
+    check "and every thread is root again after a user's ioctl ($bad wrong of 40)" test "$bad" -eq 0
+    check "the second Unwake logged no error" bash -c "! grep -q ERROR '$T/unwake-rec.log'"
+    grep -E 'ERROR|WARN' "$T/unwake-rec.log" | head -5 | sed 's/^/  rec: /'
+    kill "$RSUP"; wait "$RSUP" 2>/dev/null
+    umount "$T/rec"; wait "$REC" 2>/dev/null
+else
+    fail "tests/ioctl-fs.c compiles"
+fi
 
 say "diagnostics"
 check "rc.unwake diag writes its file" bash -c "out=\$(bash etc/rc.d/rc.unwake diag) && f=\${out#Saved to } && grep -q '== Unwake diagnostics' \"\$f\" && grep -q 'vfs_cache_pressure' \"\$f\""
