@@ -5,7 +5,9 @@
 #include <fstream>
 #include <optional>
 #include <sstream>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -189,6 +191,23 @@ long proc_status(const std::string& file, const char* key) {
     return 0;
 }
 
+bool replace_file(const std::string& path, const std::string& tmp, const std::string& s) {
+    unlink(tmp.c_str());
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    size_t done = 0;
+    while (done < s.size()) {
+        ssize_t n = write(fd, s.data() + done, s.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += (size_t)n;
+    }
+    bool ok = close(fd) == 0 && done == s.size();
+    if (ok && rename(tmp.c_str(), path.c_str()) == 0) return true;
+    unlink(tmp.c_str());
+    return false;
+}
+
 bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker) {
     struct stat st;
     if (stat(file.c_str(), &st) != 0 || st.st_size <= keep) return false;
@@ -198,12 +217,7 @@ bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker)
     std::string tail((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     auto nl = tail.find('\n');
     if (nl != std::string::npos) tail.erase(0, nl + 1);
-    auto tmp = file + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << marker << tail;
-    }
-    return rename(tmp.c_str(), file.c_str()) == 0;
+    return replace_file(file, file + ".tmp", marker + tail);
 }
 
 void thread_name(const std::string& name) {

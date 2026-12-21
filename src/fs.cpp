@@ -1924,9 +1924,8 @@ static void run_file_remove(const std::string& p) {
 // whole or not at all for a reader; removed when empty
 static void run_file_write(const std::string& p, const char* tag, const std::string& body) {
     if (body.empty()) return run_file_remove(p);
-    auto tmp = p + ".tmp." + std::to_string(getpid());
-    { std::ofstream o(tmp, std::ios::trunc); o << tag << " 1 " << getpid() << "\n" << body; }
-    if (rename(tmp.c_str(), p.c_str()) != 0) unlink(tmp.c_str());
+    auto pid = std::to_string(getpid());
+    replace_file(p, p + ".tmp." + pid, std::string(tag) + " 1 " + pid + "\n" + body);
 }
 
 void inflight_start() {
