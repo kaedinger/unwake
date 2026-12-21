@@ -144,6 +144,7 @@ say "smoke"
 stat "$T/mnt/user/media" >/dev/null; ls "$T/mnt/user/media/shows" | head -3
 getfattr -d "$T/mnt/user/media/shows/ep-disk1-1.mkv"; getfattr -d "$T/ref/media/shows/ep-disk1-1.mkv"
 sleep 2.2; cat "$T/run/status.json"; tail -5 "$T/unwake.log"
+check "state files are not writable by others (the worker runs with umask 0)" bash -c "test \"\$(stat -c %a '$T/run/status.json' '$T/run/ready' '$T/run'/mount.* | sort -u)\" = 644"
 check "free space of a share is shfs's for that share" test "$(stat -f -c '%b %a' "$T/mnt/user/docs/notes")" = "$(stat -f -c '%b %a' "$T/ref/docs/notes")"
 
 say "a file open more than once at a time (one passthrough backing per file)"
@@ -853,8 +854,11 @@ NEWW=$(worker_pid)
 unshare -m --propagation private sleep 300 5<&- & NS2=$!     # one started after the restart
 for _ in $(seq 1 50); do [ "$(readlink /proc/$NS2/ns/mnt)" != "$(readlink /proc/self/ns/mnt)" ] && break; sleep 0.05; done
 sleep 0.5
+printf '1 x[$(touch %s/pwned)]\n' "$T" > "$T/run/mount.$$"   # a crafted state file, of a process that lives
 users=$(UNWAKE_RUN="$T/run" UNWAKE_MNT="$T/mnt/user" bash etc/rc.d/rc.unwake users)
+rm -f "$T/run/mount.$$"
 echo "$users" | sed 's/^/  users: /'
+check "users runs nothing a state file holds" test ! -e "$T/pwned"
 check "users names the old instance" grep -q "Detached Unwake (pid $OLDW" <<<"$users"
 check "and the open file holding it" grep -q "pid $$ .*inband.txt" <<<"$users"
 check "and says what kind of use it is" grep -q "pid $$ .*: open .*inband.txt" <<<"$users"
