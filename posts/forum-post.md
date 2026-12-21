@@ -111,4 +111,4 @@ plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwa
 
 Unwake came out of Unspin's disk wake-up tracking - once it showed who woke the disks, most of the wake-ups turned out to be folder listings and name lookups that Cache Directories couldn't keep in memory. Unwake was designed and written with Claude Code, and tested on my own server.
 
-<sub>Current stable version when this post was written: 2026.12.20.48736</sub>
+<sub>Current stable version when this post was written: 2026.12.21.27158</sub>

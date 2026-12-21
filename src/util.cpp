@@ -5,7 +5,9 @@
 #include <fstream>
 #include <optional>
 #include <sstream>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -28,7 +30,7 @@ void log_open(const std::string& file) {
     std::lock_guard<std::mutex> l(_log_mu);
     if (_log) fclose(_log);
     _log_file = file;
-    _log = fopen(file.c_str(), "a");
+    _log = append_file(file);
 }
 
 // The file at the path isn't ours any more (the other process - supervisor or worker - cut
@@ -39,7 +41,7 @@ static void log_follow_locked() {
     if (stat(_log_file.c_str(), &st) == 0 && fstat(fileno(_log), &cur) == 0 &&
         st.st_ino == cur.st_ino && st.st_dev == cur.st_dev) return;
     fclose(_log);
-    _log = fopen(_log_file.c_str(), "a");
+    _log = append_file(_log_file);
 }
 
 void log_follow() {
@@ -53,7 +55,7 @@ static void log_trim_locked() {
     if (st.st_size <= g_cfg.log_max_mb * 1024 * 1024) return;
     if (cut_to_tail(_log_file, g_cfg.log_trim_mb * 1024 * 1024) && _log) {
         fclose(_log);
-        _log = fopen(_log_file.c_str(), "a");
+        _log = append_file(_log_file);
     }
 }
 
@@ -189,6 +191,33 @@ long proc_status(const std::string& file, const char* key) {
     return 0;
 }
 
+FILE* append_file(const std::string& path) {
+    int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return nullptr;
+    struct stat st;     // one an older version left writable by others
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 022)) fchmod(fd, st.st_mode & 0755);
+    FILE* f = fdopen(fd, "a");
+    if (!f) close(fd);
+    return f;
+}
+
+bool replace_file(const std::string& path, const std::string& tmp, const std::string& s) {
+    unlink(tmp.c_str());
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    size_t done = 0;
+    while (done < s.size()) {
+        ssize_t n = write(fd, s.data() + done, s.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += (size_t)n;
+    }
+    bool ok = close(fd) == 0 && done == s.size();
+    if (ok && rename(tmp.c_str(), path.c_str()) == 0) return true;
+    unlink(tmp.c_str());
+    return false;
+}
+
 bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker) {
     struct stat st;
     if (stat(file.c_str(), &st) != 0 || st.st_size <= keep) return false;
@@ -198,12 +227,7 @@ bool cut_to_tail(const std::string& file, off_t keep, const std::string& marker)
     std::string tail((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     auto nl = tail.find('\n');
     if (nl != std::string::npos) tail.erase(0, nl + 1);
-    auto tmp = file + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << marker << tail;
-    }
-    return rename(tmp.c_str(), file.c_str()) == 0;
+    return replace_file(file, file + ".tmp", marker + tail);
 }
 
 void thread_name(const std::string& name) {

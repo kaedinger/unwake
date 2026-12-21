@@ -52,9 +52,7 @@ static MountInfo top_mount(const std::string& path) {
 }
 
 static void write_file(const std::string& path, const std::string& s) {
-    auto tmp = path + ".tmp";
-    { std::ofstream o(tmp, std::ios::trunc); o << s; }
-    rename(tmp.c_str(), path.c_str());
+    replace_file(path, path + ".tmp", s);
 }
 
 static void notify(const std::string& subject, const std::string& desc, const char* importance) {

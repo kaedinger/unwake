@@ -17,9 +17,11 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/fsuid.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -1244,6 +1246,52 @@ static void op_rename(fuse_req_t req, fuse_ino_t parent, const char* name, fuse_
 // made around us. Every other ioctl gets ENOTTY, as before.
 static constexpr unsigned SHFS_IOC_TYPE = 0xe0;
 
+// The kernel checks the other requests (default_permissions), not an ioctl: run as root, shfs
+// would see root whoever sent it. So it runs as its caller, as it would reach shfs without
+// Unwake: this thread's user and groups only (the raw calls, not glibc's, which change every
+// thread), and back to root after. Its other groups come from /proc; if its process is gone,
+// the user and main group alone: never more than the caller has.
+namespace {
+const std::vector<gid_t>& root_groups() {   // read while this thread is still root
+    static const std::vector<gid_t> v = [] {
+        int n = getgroups(0, nullptr);
+        std::vector<gid_t> g(n > 0 ? n : 0);
+        if (n > 0 && getgroups(n, g.data()) != n) g.clear();
+        return g;
+    }();
+    return v;
+}
+
+struct AsCaller {
+    bool ok = false;
+    bool switched = false;
+    explicit AsCaller(fuse_req_t req) {
+        const fuse_ctx* c = fuse_req_ctx(req);
+        if (c->uid == 0 && c->gid == 0) { ok = true; return; }   // root (the mover): nothing to switch
+        std::vector<gid_t> g(32);
+        int n = fuse_req_getgroups(req, (int)g.size(), g.data());
+        if (n > (int)g.size()) { g.resize(n); n = fuse_req_getgroups(req, n, g.data()); }
+        g.resize(n > 0 && n <= (int)g.size() ? n : 0);
+        root_groups();
+        switched = true;
+        if (syscall(SYS_setgroups, g.size(), g.data()) != 0) return;
+        setfsgid(c->gid);
+        setfsuid(c->uid);
+        ok = (uid_t)setfsuid((uid_t)-1) == c->uid && (gid_t)setfsgid((gid_t)-1) == c->gid;
+    }
+    ~AsCaller() {
+        if (!switched) return;
+        setfsuid(0);
+        setfsgid(0);
+        if (syscall(SYS_setgroups, root_groups().size(), root_groups().data()) != 0 ||
+            setfsuid((uid_t)-1) != 0 || setfsgid((gid_t)-1) != 0) {
+            log_err("ioctl: couldn't switch back to root after running as the caller; stopping");
+            abort();   // a request thread must not go on as someone else
+        }
+    }
+};
+}
+
 static void op_ioctl(fuse_req_t req, fuse_ino_t ino, unsigned int cmd, void* arg, struct fuse_file_info*,
                      unsigned flags, const void* in_buf, size_t in_bufsz, size_t out_bufsz) {
     if (flags & FUSE_IOCTL_COMPAT) return (void)fuse_reply_err(req, ENOSYS);
@@ -1262,8 +1310,12 @@ static void op_ioctl(fuse_req_t req, fuse_ino_t ino, unsigned int cmd, void* arg
     note_shfs("ioctl", rel, "", note);
     int fd = open(proc_path(rel).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);   // g_shfs_fd is O_PATH: no ioctl on it
     if (fd < 0) return fail(req, "ioctl", rel, errno);
-    int r = ioctl(fd, cmd, buf.empty() ? arg : buf.data());
-    int e = errno;
+    int r, e;
+    {
+        AsCaller as(req);
+        if (!as.ok) { r = -1; e = EPERM; }
+        else { r = ioctl(fd, cmd, buf.empty() ? arg : buf.data()); e = errno; }
+    }
     close(fd);
     if (r < 0) return fail(req, "ioctl", (rel.empty() ? "/" : rel) + " " + note, e);
     fuse_reply_ioctl(req, r, out_bufsz ? buf.data() : nullptr, out_bufsz);
@@ -2023,9 +2075,8 @@ static void run_file_remove(const std::string& p) {
 // whole or not at all for a reader; removed when empty
 static void run_file_write(const std::string& p, const char* tag, const std::string& body) {
     if (body.empty()) return run_file_remove(p);
-    auto tmp = p + ".tmp." + std::to_string(getpid());
-    { std::ofstream o(tmp, std::ios::trunc); o << tag << " 1 " << getpid() << "\n" << body; }
-    if (rename(tmp.c_str(), p.c_str()) != 0) unlink(tmp.c_str());
+    auto pid = std::to_string(getpid());
+    replace_file(p, p + ".tmp." + pid, std::string(tag) + " 1 " + pid + "\n" + body);
 }
 
 void inflight_start() {

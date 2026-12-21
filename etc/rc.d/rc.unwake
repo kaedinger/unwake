@@ -209,6 +209,7 @@ unwake_users() {
     for f in "$RUN"/mount.*; do
         [ -f "$f" ] || continue
         read -r id dev < "$f"
+        case $dev in ''|*[!0-9]*) continue ;; esac   # goes into $(( )) below, which would run a command in it
         wpid=${f##*.}
         [ -n "$dev" ] && [ "$dev" != 0 ] && alive "$wpid" || continue
         [ "$dev" = "$live" ] && continue
