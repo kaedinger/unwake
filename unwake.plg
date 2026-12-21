@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
   <!ENTITY name       "unwake">
   <!ENTITY author     "kaedinger">
-  <!ENTITY version   "2026.12.20.48754-beta">
+  <!ENTITY version   "2026.12.21.27202-beta">
   <!ENTITY launch     "Utilities/Unwake">
   <!ENTITY releaseURL "https://github.com/kaedinger/unwake/releases/latest/download">
   <!ENTITY pluginURL  "&releaseURL;/unwake.plg">
@@ -20,7 +20,7 @@
 >
 
 <CHANGES>
-### next
+### 2026.12.21.27202-beta
 - fix: Unwake's files in /var/run/unwake and its logs could be changed by any user on the server, and "Who uses it?" could be made to run a command as root through one of them; only root can change them now (Community Applications review)
 - fix: shfs's own requests (the Mover's file move) reached shfs as root whoever sent them; they arrive with the sender's user and groups now
 
