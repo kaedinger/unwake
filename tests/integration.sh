@@ -496,6 +496,16 @@ check "pool-only share after a cache drop: 0 array reads (got $((r1 - r0)))" tes
 check "pool-only share: requests go to the pool, none to shfs" bash -c "grep -q 'to cache: open docs/notes/n3.txt' '$T/unwake.log' && test \$(grep -c 'to shfs: [a-z ()]* docs' '$T/unwake.log') -eq $s0"
 check "pool-only share: content as through shfs" test "$(cat "$T/mnt/user/docs/notes/n3.txt")" = "$(cat "$T/ref/docs/notes/n3.txt")"
 check "pool-only share: attributes as through shfs" test "$(stat -c '%s %a %Y' "$T/mnt/user/docs/notes/n5.txt")" = "$(stat -c '%s %a %Y' "$T/ref/docs/notes/n5.txt")"
+# a setattr on an open file goes where the file was opened: logged so, not always as shfs
+python3 - "$T/mnt/user/docs/notes/n5.txt" "$T/mnt/user/docs/notes/fd-new.txt" <<'EOF'
+import os, sys
+fd = os.open(sys.argv[1], os.O_RDWR); os.ftruncate(fd, os.fstat(fd).st_size); os.close(fd)
+fd = os.open(sys.argv[2], os.O_RDWR | os.O_CREAT); os.ftruncate(fd, 5); os.close(fd)
+EOF
+check "setattr on a file open on the pool: logged there" grep -q 'to cache: setattr docs/notes/n5.txt' "$T/unwake.log"
+check "and not as sent to shfs" bash -c "! grep -q 'to shfs: setattr docs/notes/n5.txt' '$T/unwake.log'"
+check "setattr on a file just created through shfs: logged as shfs" grep -q 'to shfs: setattr docs/notes/fd-new.txt' "$T/unwake.log"
+rm -f "$T/mnt/user/docs/notes/fd-new.txt"
 check "pool-only share: location from the pool" test "$(getfattr --absolute-names --only-values -n system.LOCATION "$T/mnt/user/docs/notes/n6.txt")" = cache
 check "share name from RAM: mtime after a change in its top folder" bash -c "touch '$T/mnt/cache/docs/top-new'; sleep 2; test \"\$(stat -c %Y '$T/mnt/user/docs')\" = \"\$(stat -c %Y '$T/ref/docs')\""
 rm -f "$T/mnt/cache/docs/top-new"
@@ -508,6 +518,19 @@ check "exclusive share: a link in the listing too" test "$(find "$T/mnt/user" -m
 check "exclusive share: its files through the link" test "$(cat "$T/mnt/user/excl/data/f.txt")" = exclusive
 check "exclusive share: nothing in it reaches Unwake" test "$(grep -c 'excl/data' "$T/unwake.log")" -eq "$s0"
 check "exclusive share: logged" grep -q 'excl is an exclusive share' "$T/unwake.log"
+# shfs's answer is remembered (in tests asked again every 5 s only for 10 s after a change),
+# until the share's settings change
+sleep 11; readlink "$T/mnt/user/excl" >/dev/null; sleep 1
+s0=$(grep -c 'to shfs: [a-z]* excl\b' "$T/unwake.log")
+for _ in 1 2 3 4 5 6 7; do sleep 1; readlink "$T/mnt/user/excl"; ls -l "$T/mnt/user"; done >/dev/null
+check "exclusive share: asking shfs is logged" test "$s0" -gt 0
+check "exclusive share: the link comes from RAM, shfs isn't asked" test "$(grep -c 'to shfs: [a-z]* excl\b' "$T/unwake.log")" -eq "$s0"
+rm "$T/links/excl"; touch "$T/shares/excl.cfg"
+for _ in $(seq 1 15); do sleep 1; [ -L "$T/mnt/user/excl" ] || break; done
+check "exclusive share: a folder once its settings changed and shfs shows one" bash -c "test -d '$T/mnt/user/excl' && test ! -L '$T/mnt/user/excl'"
+ln -s "$T/mnt/cache/excl" "$T/links/excl"; touch "$T/shares/excl.cfg"
+for _ in $(seq 1 15); do sleep 1; [ -L "$T/mnt/user/excl" ] && break; done
+check "exclusive share: a link again after the next change" test "$(readlink "$T/mnt/user/excl")" = "$T/mnt/cache/excl"
 check "pool-only share shfs shows as a folder stays a folder" bash -c "test -d '$T/mnt/user/docs' && test ! -L '$T/mnt/user/docs'"
 # a folder that exists on disk1 gets made on the pool too (Unspin promoting a file, the Mover):
 # its new slice there is empty at birth, so known; and a file on the pool opens straight
