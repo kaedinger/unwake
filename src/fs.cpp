@@ -567,31 +567,76 @@ static void reply_negative(fuse_req_t req) {
 // A share shfs shows as a symlink (Unraid's exclusive shares, see exclusive_candidate): shown
 // the same, so emhttpd still sees it as exclusive and the kernel follows the link to the pool,
 // past Unwake and shfs. Asked of shfs only for shares that may be one (on a pool, none of it on
-// a known array disk: shfs finds the name on the pool), at most every few seconds per share.
-static bool shfs_link(const std::string& name, struct stat& st) {
-    if (name.empty() || name.find('/') != std::string::npos || !exclusive_candidate(name)) return false;
-    struct Known { time_t at; bool link; struct stat st; };
+// a known array disk: shfs finds the name on the pool). Its answer, with the link's target, is
+// kept: asked again every few seconds only for a while after the start, a new answer or a change
+// of the share's settings (shfs may take them up later than we see them), then rarely.
+static constexpr int64_t LINK_CHECK = 5, LINK_RECHECK = 600;    // seconds
+static int64_t link_settle() {
+#if UNWAKE_TEST_HOOKS
+    if (!g_cfg.branch_args.empty()) return 10;
+#endif
+    return 60;
+}
+static int64_t mono_secs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+static bool shfs_link(const std::string& name, struct stat& st, std::string* target = nullptr) {
+    if (name.empty() || name.find('/') != std::string::npos) return false;
+    struct Known {
+        int64_t asked, checked, since;      // shfs asked, settings looked at, last change of either
+        bool link;
+        struct stat st;
+        std::string target;
+        struct timespec cfg;                // mtime of the share's settings file
+    };
     static std::mutex mu;
     static std::unordered_map<std::string, Known> known;
-    time_t now = time(nullptr);
+    bool candidate = exclusive_candidate(name);
+    auto cfg_time = [&] {
+        struct stat c;
+        return stat((g_cfg.shares_dir + "/" + name + ".cfg").c_str(), &c) == 0 ? c.st_mtim : timespec{};
+    };
+    int64_t now = mono_secs();
     {
         std::lock_guard<std::mutex> l(mu);
         auto it = known.find(name);
-        if (it != known.end() && now - it->second.at < 5) {
-            st = it->second.st;
-            return it->second.link;
+        if (!candidate) {
+            if (it != known.end()) known.erase(it);
+            return false;
+        }
+        if (it != known.end()) {
+            Known& k = it->second;
+            if (now - k.checked >= LINK_CHECK) {
+                k.checked = now;
+                auto t = cfg_time();
+                if (t.tv_sec != k.cfg.tv_sec || t.tv_nsec != k.cfg.tv_nsec) { k.cfg = t; k.since = now; k.asked = now - LINK_CHECK; }
+            }
+            if (now - k.asked < (now - k.since < link_settle() ? LINK_CHECK : LINK_RECHECK)) {
+                if (k.link) { st = k.st; if (target) *target = k.target; }
+                return k.link;
+            }
+            k.asked = now;      // one request asks, the others take the old answer meanwhile
         }
     }
-    struct stat s;
-    bool link = fstatat(g_shfs_fd, name.c_str(), &s, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(s.st_mode);
+    Known k{now, now, now, false, {}, {}, cfg_time()};
+    note_shfs("getattr", name);
+    if (fstatat(g_shfs_fd, name.c_str(), &k.st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(k.st.st_mode)) {
+        char buf[PATH_MAX];
+        note_shfs("readlink", name);
+        auto n = readlinkat(g_shfs_fd, name.c_str(), buf, sizeof buf);
+        if (n > 0 && n < (ssize_t)sizeof buf) { k.link = true; k.target.assign(buf, (size_t)n); }
+    }
     std::lock_guard<std::mutex> l(mu);
     auto it = known.find(name);
     bool was = it != known.end() && it->second.link;
-    if (link != was) log_info(name + (link ? " is an exclusive share (shfs shows it as a link to its pool): shown as that link"
-                                           : " is no longer shown by shfs as a link (exclusive share): shown as a folder"));
-    known[name] = {now, link, s};
-    if (link) st = s;
-    return link;
+    if (k.link != was) log_info(name + (k.link ? " is an exclusive share (shfs shows it as a link to its pool): shown as that link"
+                                             : " is no longer shown by shfs as a link (exclusive share): shown as a folder"));
+    if (it != known.end() && k.link == was && k.target == it->second.target) k.since = it->second.since;
+    if (k.link) { st = k.st; if (target) *target = k.target; }
+    known[name] = k;
+    return k.link;
 }
 
 // 1 = known (a filled), 0 = known absent, -1 = unknown
@@ -990,6 +1035,9 @@ static void op_setattr(fuse_req_t req, fuse_ino_t ino, struct stat* attr, int to
 static void op_readlink(fuse_req_t req, fuse_ino_t ino) {
     std::string rel;
     if (!path_of(ino, rel)) return (void)fuse_reply_err(req, ENOENT);
+    struct stat ls;
+    std::string target;
+    if (shfs_link(rel, ls, &target)) return (void)fuse_reply_readlink(req, target.c_str());
     char buf[PATH_MAX + 1];
     // a share's own name: a link only as shfs shows it (an exclusive share), never the pool's folder
     auto v = rel.find('/') == std::string::npos ? Via{g_shfs_fd, -1} : via(rel);

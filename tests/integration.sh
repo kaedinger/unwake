@@ -518,6 +518,19 @@ check "exclusive share: a link in the listing too" test "$(find "$T/mnt/user" -m
 check "exclusive share: its files through the link" test "$(cat "$T/mnt/user/excl/data/f.txt")" = exclusive
 check "exclusive share: nothing in it reaches Unwake" test "$(grep -c 'excl/data' "$T/unwake.log")" -eq "$s0"
 check "exclusive share: logged" grep -q 'excl is an exclusive share' "$T/unwake.log"
+# shfs's answer is remembered (in tests asked again every 5 s only for 10 s after a change),
+# until the share's settings change
+sleep 11; readlink "$T/mnt/user/excl" >/dev/null; sleep 1
+s0=$(grep -c 'to shfs: [a-z]* excl\b' "$T/unwake.log")
+for _ in 1 2 3 4 5 6 7; do sleep 1; readlink "$T/mnt/user/excl"; ls -l "$T/mnt/user"; done >/dev/null
+check "exclusive share: asking shfs is logged" test "$s0" -gt 0
+check "exclusive share: the link comes from RAM, shfs isn't asked" test "$(grep -c 'to shfs: [a-z]* excl\b' "$T/unwake.log")" -eq "$s0"
+rm "$T/links/excl"; touch "$T/shares/excl.cfg"
+for _ in $(seq 1 15); do sleep 1; [ -L "$T/mnt/user/excl" ] || break; done
+check "exclusive share: a folder once its settings changed and shfs shows one" bash -c "test -d '$T/mnt/user/excl' && test ! -L '$T/mnt/user/excl'"
+ln -s "$T/mnt/cache/excl" "$T/links/excl"; touch "$T/shares/excl.cfg"
+for _ in $(seq 1 15); do sleep 1; [ -L "$T/mnt/user/excl" ] && break; done
+check "exclusive share: a link again after the next change" test "$(readlink "$T/mnt/user/excl")" = "$T/mnt/cache/excl"
 check "pool-only share shfs shows as a folder stays a folder" bash -c "test -d '$T/mnt/user/docs' && test ! -L '$T/mnt/user/docs'"
 # a folder that exists on disk1 gets made on the pool too (Unspin promoting a file, the Mover):
 # its new slice there is empty at birth, so known; and a file on the pool opens straight

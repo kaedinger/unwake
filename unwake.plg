@@ -22,6 +22,7 @@
 <CHANGES>
 ### next
 - fix: a change to an open file (size, mode, times) was always logged as passed to shfs, even when the file was open straight on its disk or pool; the log, and the spin-up entries in it, name where it went now
+- fix: with "Permit exclusive shares" on, shfs was asked for the link of an exclusive share on every use and every few seconds, partly without a log entry; Unwake remembers the link, asks again when the share's settings change (and every 10 minutes), and logs it
 
 ### 2026.12.21.27158
 - fix: Unwake's files in /var/run/unwake and its logs could be changed by any user on the server, and "Who uses it?" could be made to run a command as root through one of them; only root can change them now (Community Applications review)
