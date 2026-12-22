@@ -42,6 +42,8 @@ Unwake runs `unwaked`, a FUSE daemon that sits **on top of** `/mnt/user` - shfs 
 
 **What stays out of RAM.** Shares that live on an SSD pool only can't wake a disk, so they aren't kept in RAM; Unwake sends their requests straight to that pool, not through shfs, which would look every path up on every disk. If an array disk still holds folders of such a share, it's kept in RAM like the others. Any share can be unticked to pass it to shfs.
 
+**Exclusive shares.** With *Permit exclusive shares* on (Settings > Global Share Settings), Unraid shows a share that lives on one pool only as a link to that pool, and Unwake shows the same link: what's in the share is then used without Unwake or shfs in between. **Restart containers and VMs that use a share after it became exclusive** - what was started before keeps its old path through Unwake and shfs. A container or VM that maps all of `/mnt/user` can't follow these links; map the share itself instead.
+
 ### Verifier
 
 A safety net for the tree: should it ever differ from a disk (a missed event, a bug), the verifier finds and repairs it. By default once a day per disk, it compares the folders in RAM with that disk, at most 50 folders per second, and only while the disk spins and something else uses it, so it never wakes a disk or keeps one awake. It starts on a disk once that disk's folders were read the first time, so it needs `HARVEST=yes`. A difference counts only if a second look a little later shows the same; it's repaired in RAM and written to `/var/log/unwake-verify.log`. Betas always verify and show its progress on the settings page; stable releases verify without showing it. Rate, interval and switch: `VERIFY_*` below.
