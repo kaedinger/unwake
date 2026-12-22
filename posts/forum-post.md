@@ -22,6 +22,8 @@ Unwake runs `unwaked`, a FUSE daemon that sits **on top of** `/mnt/user` - shfs 
 
 **What stays out of RAM.** Shares that live on an SSD pool only can't wake a disk, so they aren't kept in RAM; Unwake sends their requests straight to that pool, not through shfs, which would look every path up on every disk. If an array disk still holds folders of such a share, it's kept in RAM like the others. You can untick any share to pass it to shfs.
 
+**Exclusive shares.** With *Permit exclusive shares* on (Settings > Global Share Settings), Unraid shows a share that lives on one pool only as a link to that pool, and Unwake shows the same link: what's in the share is then used without Unwake or shfs in between. **Restart containers and VMs that use a share after it became exclusive** - what was started before keeps its old path through Unwake and shfs. A container or VM that maps all of `/mnt/user` can't follow these links; map the share itself instead.
+
 **Checked against the disks.** A verifier compares the folders in RAM with the disks, slowly and only while a disk spins anyway and something else uses it, so it never keeps a disk awake. Whatever differs is repaired and written to `/var/log/unwake-verify.log`. `VERIFY="no"` in `unwake.cfg`, then `rc.unwake reload`, turns it off.
 
 #### Safe by design
@@ -111,4 +113,4 @@ plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwa
 
 Unwake came out of Unspin's disk wake-up tracking - once it showed who woke the disks, most of the wake-ups turned out to be folder listings and name lookups that Cache Directories couldn't keep in memory. Unwake was designed and written with Claude Code, and tested on my own server.
 
-<sub>Current stable version when this post was written: 2026.12.21.27158</sub>
+<sub>Current stable version when this post was written: 2026.12.22.30981</sub>
