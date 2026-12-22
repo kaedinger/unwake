@@ -936,6 +936,18 @@ static void op_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info* fi
     fuse_reply_attr(req, &st, ATTR_TIMEOUT);
 }
 
+// The disk an open file's fd is on, by the path the kernel has for it: -1 = opened through shfs.
+// (Not by st_dev: a share on ZFS or btrfs can be a file system of its own.)
+static int fd_branch(int fd) {
+    char p[PATH_MAX];
+    auto n = readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), p, sizeof p);
+    if (n <= 0) return -1;
+    std::string path(p, (size_t)n);
+    for (size_t i = 0; i < g_branches.size() && i < (size_t)MAX_BRANCHES; i++)
+        if (path.compare(0, g_branches[i]->root.size() + 1, g_branches[i]->root + "/") == 0) return (int)i;
+    return -1;
+}
+
 static void op_setattr(fuse_req_t req, fuse_ino_t ino, struct stat* attr, int to_set, struct fuse_file_info* fi) {
     std::string rel;
     int fd = fd_of(fi);
@@ -963,7 +975,10 @@ static void op_setattr(fuse_req_t req, fuse_ino_t ino, struct stat* attr, int to
     }
     if (r) return fail(req, "setattr", rel, errno);
     if (fd < 0) note_via("setattr", rel, v);
-    else note_shfs("setattr", rel);
+    else {      // an open file: where it was opened, not always shfs
+        int b = fd_branch(fd);
+        note_shfs("setattr", rel, {}, {}, b >= 0 ? bit(b) : 0);
+    }
     struct stat st;
     if ((fd >= 0 ? fstat(fd, &st) : fstatat(v.fd, rp(rel), &st, AT_SYMLINK_NOFOLLOW)) != 0)
         return (void)fuse_reply_err(req, errno);

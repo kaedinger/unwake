@@ -496,6 +496,16 @@ check "pool-only share after a cache drop: 0 array reads (got $((r1 - r0)))" tes
 check "pool-only share: requests go to the pool, none to shfs" bash -c "grep -q 'to cache: open docs/notes/n3.txt' '$T/unwake.log' && test \$(grep -c 'to shfs: [a-z ()]* docs' '$T/unwake.log') -eq $s0"
 check "pool-only share: content as through shfs" test "$(cat "$T/mnt/user/docs/notes/n3.txt")" = "$(cat "$T/ref/docs/notes/n3.txt")"
 check "pool-only share: attributes as through shfs" test "$(stat -c '%s %a %Y' "$T/mnt/user/docs/notes/n5.txt")" = "$(stat -c '%s %a %Y' "$T/ref/docs/notes/n5.txt")"
+# a setattr on an open file goes where the file was opened: logged so, not always as shfs
+python3 - "$T/mnt/user/docs/notes/n5.txt" "$T/mnt/user/docs/notes/fd-new.txt" <<'EOF'
+import os, sys
+fd = os.open(sys.argv[1], os.O_RDWR); os.ftruncate(fd, os.fstat(fd).st_size); os.close(fd)
+fd = os.open(sys.argv[2], os.O_RDWR | os.O_CREAT); os.ftruncate(fd, 5); os.close(fd)
+EOF
+check "setattr on a file open on the pool: logged there" grep -q 'to cache: setattr docs/notes/n5.txt' "$T/unwake.log"
+check "and not as sent to shfs" bash -c "! grep -q 'to shfs: setattr docs/notes/n5.txt' '$T/unwake.log'"
+check "setattr on a file just created through shfs: logged as shfs" grep -q 'to shfs: setattr docs/notes/fd-new.txt' "$T/unwake.log"
+rm -f "$T/mnt/user/docs/notes/fd-new.txt"
 check "pool-only share: location from the pool" test "$(getfattr --absolute-names --only-values -n system.LOCATION "$T/mnt/user/docs/notes/n6.txt")" = cache
 check "share name from RAM: mtime after a change in its top folder" bash -c "touch '$T/mnt/cache/docs/top-new'; sleep 2; test \"\$(stat -c %Y '$T/mnt/user/docs')\" = \"\$(stat -c %Y '$T/ref/docs')\""
 rm -f "$T/mnt/cache/docs/top-new"
