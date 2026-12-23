@@ -426,8 +426,6 @@ if ($us_installed || $us_hint):
       return how +
         "From then on, the Plugins page offers you beta versions as updates. " +
         "Betas get new features first, but are tested less than stable releases; every stable fix reaches the beta channel too.<br><br>" +
-        "Community Applications only knows the stable version: it doesn't list Unwake under <i>Installed Apps</i>, " +
-        "and Fix Common Problems says it's <i>not known to Community Applications</i>. Both are harmless.<br><br>" +
         "Your settings stay as they are. " + more;
     }
     var down = base(ins.version) > s, same = base(ins.version) === s;
