@@ -31,6 +31,12 @@ LOG_LEVEL="info"
 LOG_MAX_SIZE_MB="16"
 LOG_TRIM_SIZE_MB="2"
 
+# Requests kept in RAM to list in the log when a disk spins up (100 to 1000000, about 200
+# bytes each): enough for the reads of the last 30 seconds and the writes of the last 2
+# minutes. The settings page (Advanced) recommends values for this server.
+LOG_KEEP_READS="32768"
+LOG_KEEP_WRITES="8192"
+
 # Not on the settings page. The verifier compares the folders in RAM with the disks and
 # repairs what differs (VERIFY="no" turns it off; betas verify regardless): up to
 # VERIFY_RATE folders per second and disk, a disk's next pass VERIFY_INTERVAL seconds

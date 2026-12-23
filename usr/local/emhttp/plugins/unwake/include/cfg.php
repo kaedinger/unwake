@@ -71,7 +71,7 @@ const CHOICES = [
     'LOG_LEVEL'  => ['info' => 'Info', 'debug' => 'Debug (verbose - every change and cache miss)'],
 ];
 // The settings typed in as numbers
-const NUMBERS = ['LOG_MAX_SIZE_MB', 'LOG_TRIM_SIZE_MB'];
+const NUMBERS = ['LOG_MAX_SIZE_MB', 'LOG_TRIM_SIZE_MB', 'LOG_KEEP_READS', 'LOG_KEEP_WRITES'];
 
 function is_debug($cfg) { return ($cfg['LOG_LEVEL'] ?? '') === 'debug'; }
 
@@ -231,11 +231,23 @@ function older_button($older) {
     return count($older) === 1 ? 'Who uses it?' : 'Who uses them?';
 }
 
+// Advanced: the recommended LOG_KEEP_READS / LOG_KEEP_WRITES for this server - the most requests
+// that came within the time a spin-up's log entry covers, a quarter more, rounded up
+function keep_text($st, $peak_key, $window) {
+    if (empty($st['running']) || !isset($st[$peak_key], $st['peak_since'])) return 'Recommended: shown while Unwake runs';
+    $n = (int)ceil($st[$peak_key] * 1.25);
+    $step = max(100, 10 ** max(0, strlen((string)$n) - 2));   // two digits that count
+    $n = min(max(1000, (int)(ceil($n / $step) * $step)), limit('log_keep_max') ?: 1000000);
+    return 'Recommended for this server: ' . number_format($n, 0, '', '') . ' (busiest ' . $window . ' since ' .
+           fmt_when($st['peak_since']) . ': ' . number_format($st[$peak_key]) . ')';
+}
+
 // Status sections for the page and the poll: summary lines and detail tables (HTML).
 // Colors: the page's CSS variables (Unwake.php)
 function status_view($st) {
     $v = ['status' => '', 'color' => 'var(--uw-bad)', 'cache' => '', 'cache_detail' => '', 'hits' => '', 'hits_detail' => '',
           'disks' => '', 'verify' => '', 'verify_detail' => '', 'pool_only' => [],
+          'keep_reads' => keep_text($st, 'reads_peak', '30 s'), 'keep_writes' => keep_text($st, 'writes_peak', '2 min'),
           'toggle' => $st['running'] ? 'Stop Unwake' : 'Start Unwake',
           'version' => $st['version'] ?? '', 'older' => older_text($st['older'] ?? []), 'older_btn' => older_button($st['older'] ?? [])];
     foreach (load_unraid_shares() as $name => $info)

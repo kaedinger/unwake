@@ -43,6 +43,7 @@ $log_lines = log_text($c);
 :root { --uw-col: 400px; --uw-ok: #4ade80; --uw-warn: #facc15; --uw-bad: #f87171; }
 
 .uw-muted { color: #888; }
+.uw-small { font-size: 0.85em; margin-top: 3px; }
 dt.uw-has-help { cursor: help; user-select: none; }
 
 /* Help text panels - hidden by default */
@@ -298,6 +299,31 @@ if ($us_installed || $us_hint):
     </div>
     <div class="uw-help">How much of the log is kept when it is cut: the newest entries, this many MB. Smaller than <em>Log Max Size</em>, so the log isn't cut again with every new entry. <strong>Default: <?= htmlspecialchars($defaults['LOG_TRIM_SIZE_MB']) ?> MB.</strong></div>
   </dd>
+
+  <dt>Advanced</dt>
+  <dd>
+    <div class="uw-fold-line" onclick="uwFold('advanced')"><span id="uw-fold-caret-advanced">&#9656;</span> Requests kept for the spin-up log</div>
+  </dd>
+  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Reads Kept</dt>
+  <dd class="uw-fold-advanced" style="display:none;">
+    <div class="uw-row">
+      <input type="number" id="uw_LOG_KEEP_READS" name="LOG_KEEP_READS" min="<?= limit('log_keep_min') ?>" max="<?= limit('log_keep_max') ?>" value="<?= htmlspecialchars($c['LOG_KEEP_READS']) ?>" style="width:8em">
+      <span>requests</span>
+      <span class="uw-reset" onclick="uwReset('LOG_KEEP_READS')" title="Reset to default">&#x21ba;</span>
+    </div>
+    <div class="uw-muted uw-small uw-col-text" id="uw-keep-reads"><?= htmlspecialchars($view['keep_reads']) ?></div>
+    <div class="uw-help">When a disk spins up, the log lists what Unwake passed on in the 30 seconds before. This is how many reads (listings, lookups, attributes, opened files) Unwake remembers for that. If more arrive in 30 seconds, the oldest ones are missing, and the log says how far back it goes. Each one takes about 200 bytes of RAM, only once it is used. The recommended value is the busiest 30 seconds since the running version started, plus a quarter; it is more reliable after a day or two. <strong>Default: <?= htmlspecialchars($defaults['LOG_KEEP_READS']) ?>.</strong></div>
+  </dd>
+  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Writes Kept</dt>
+  <dd class="uw-fold-advanced" style="display:none;">
+    <div class="uw-row">
+      <input type="number" id="uw_LOG_KEEP_WRITES" name="LOG_KEEP_WRITES" min="<?= limit('log_keep_min') ?>" max="<?= limit('log_keep_max') ?>" value="<?= htmlspecialchars($c['LOG_KEEP_WRITES']) ?>" style="width:8em">
+      <span>requests</span>
+      <span class="uw-reset" onclick="uwReset('LOG_KEEP_WRITES')" title="Reset to default">&#x21ba;</span>
+    </div>
+    <div class="uw-muted uw-small uw-col-text" id="uw-keep-writes"><?= htmlspecialchars($view['keep_writes']) ?></div>
+    <div class="uw-help">The same for writes (creating, renaming, deleting, changing). They are kept separately and listed for 2 minutes, because a write can reach the disk later. <strong>Default: <?= htmlspecialchars($defaults['LOG_KEEP_WRITES']) ?>.</strong></div>
+  </dd>
 </dl>
 
 <hr>
@@ -516,6 +542,8 @@ var UW_INSTALLED = <?= json_encode($version) ?>;
     document.querySelectorAll('.uw-pool-only').forEach(function (el) {
       if (v.pool_only[el.dataset.share]) el.textContent = v.pool_only[el.dataset.share];
     });
+    document.getElementById('uw-keep-reads').textContent = v.keep_reads;
+    document.getElementById('uw-keep-writes').textContent = v.keep_writes;
     document.getElementById('uw-older-row').style.display = v.older ? '' : 'none';
     document.getElementById('uw-older').textContent = v.older;
     var ob = document.getElementById('uw-older-btn');
@@ -557,7 +585,7 @@ var UW_INSTALLED = <?= json_encode($version) ?>;
     document.getElementById('uw-fold-caret-' + name).innerHTML = open ? '&#9662;' : '&#9656;';
     try { localStorage.setItem('unwake-fold-' + name, open ? '1' : '0'); } catch (e) {}
   };
-  ['cache', 'hits', 'verify', 'shares'].forEach(function (name) {
+  ['cache', 'hits', 'verify', 'shares', 'advanced'].forEach(function (name) {
     try { if (localStorage.getItem('unwake-fold-' + name) === '1') uwFold(name, true); } catch (e) {}
   });
 

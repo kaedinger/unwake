@@ -116,6 +116,7 @@ static void trim_ram() {
     last_trim = now;
 }
 
+static const time_t _process_start = time(nullptr);   // started: carried over an in-place upgrade; this isn't
 static void write_status(const std::string& state, time_t started) {
     std::ostringstream o;
     auto n = [&](const char* k, uint64_t v) { o << jstr(k) << ":" << v << ","; };
@@ -139,6 +140,9 @@ static void write_status(const std::string& state, time_t started) {
     n("xattr_hit", g_stats.xattr_hit); n("xattr_miss", g_stats.xattr_miss);
     n("open_direct", g_stats.open_direct); n("change_direct", g_stats.change_direct); n("open_shfs", g_stats.open_shfs); n("pool_direct", g_stats.pool_direct);
     n("xattr_direct", g_stats.xattr_direct);
+    uint64_t reads, writes;
+    shfs_peaks(reads, writes);
+    n("reads_peak", reads); n("writes_peak", writes); n("peak_since", (uint64_t)_process_start);
     o << jstr("pool_only") << ":" << pool_only_json() << ",";
     o << jstr("branches") << ":[";
     for (size_t i = 0; i < g_branches.size(); i++) {
@@ -662,7 +666,8 @@ static int page_info() {
         for (size_t i = 0; i < pools.size(); i++) o << (i ? "," : "") << jstr(pools[i]);
         o << "]," << jstr("limits") << ":{" << jstr("trim_after_names") << ":" << TRIM_AFTER_NAMES << ","
           << jstr("trim_every_s") << ":" << TRIM_EVERY_MS / 1000 << "," << jstr("verify_confirm_s") << ":"
-          << VERIFY_CONFIRM_MS / 1000 << "}";
+          << VERIFY_CONFIRM_MS / 1000 << "," << jstr("log_keep_min") << ":" << LOG_KEEP_MIN << ","
+          << jstr("log_keep_max") << ":" << LOG_KEEP_MAX << "}";
     }
     o << "}\n";
     fputs(o.str().c_str(), stdout);
