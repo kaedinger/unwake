@@ -768,6 +768,16 @@ echo "$msg" | sed 's/^/  log: /'
 check "spin-up names the rename on that disk, marked as its folder" grep -q "rename media/movies/disk2-only/$f2 .*(folder on disk2)" <<<"$msg"
 # shfs looks every path up on every disk: the other one is listed too, without the mark
 check "the one on another disk is listed without that mark" bash -c 'grep "disk1-only" <<<"$1" | grep -qv "(folder on disk2)"' _ "$msg"
+# more reads than the log keeps (512 in a test build): the write before them stays listed
+echo disk2 > "$T/run/test-spundown"; sleep 2.5
+mv "$T/mnt/user/media/movies/disk2-only/$f2.r" "$T/mnt/user/media/movies/disk2-only/$f2"
+for i in $(seq 1 700); do read -r _ < "$T/mnt/user/media/movies/disk1-only/$f1.r"; done
+rm -f "$T/run/test-spundown"; sleep 2.5
+last=$(grep -n 'disk2 spun up' "$T/unwake.log" | tail -1 | cut -d: -f1)
+msg=$(tail -n +"$last" "$T/unwake.log" | awk 'NR==1||/^    /{print;next}{exit}')
+echo "$msg" | sed 's/^/  log: /'
+check "many reads don't push a write out of the spin-up's list" grep -q "rename media/movies/disk2-only/$f2.r .*(folder on disk2)" <<<"$msg"
+check "and the log says the time the reads cover is shorter" grep -q "(writes: 2m; too many requests to list older ones)" <<<"$msg"
 
 say "in-place upgrade: same mount, open files, bind mounts, tree and events carry over"
 mkdir -p "$T/mnt/disk1/media/big"
