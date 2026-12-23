@@ -109,15 +109,16 @@ static void spin_changed(Branch& b, bool up) {
     int idx = -1;
     for (size_t i = 0; i < g_branches.size(); i++) if (g_branches[i].get() == &b) idx = (int)i;
     size_t total = 0, holding = 0;
-    auto reqs = shfs_for(idx, 12, total, holding);
+    std::string window;
+    auto reqs = shfs_for(idx, 12, total, holding, window);
     if (reqs.empty()) {
-        log_info(b.name + " spun up - Unwake passed nothing to shfs or to " + b.name + " " + shfs_window());
+        log_info(b.name + " spun up - Unwake passed nothing to shfs or to " + b.name + " " + window);
         return;
     }
     // shfs looks every path up on every disk: each request may have reached this one
     std::string list;
     for (auto& r : reqs) list += "\n    " + r;
-    log_info(b.name + " spun up - Unwake passed " + std::to_string(total) + " request(s) " + shfs_window() + ", " +
+    log_info(b.name + " spun up - Unwake passed " + std::to_string(total) + " request(s) " + window + ", " +
              std::to_string(holding) + " for folders on " + b.name + "; shfs looks each one up on every disk" +
              (total > reqs.size() ? ". The last " + std::to_string(reqs.size()) : std::string()) + ":" + list);
 }

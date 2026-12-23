@@ -318,9 +318,10 @@ void note_shfs(const char* op, const std::string& rel, const std::string& to = {
 // reaches the disk up to a minute later), everything else from the last 30 s. shfs
 // looks a path up on every disk, so every request to shfs counts; holding: how many
 // of them were for a folder b holds (marked "on <disk>" in the lines). Requests that
-// went straight to one disk count only for that one.
-std::vector<std::string> shfs_for(int b, size_t max, size_t& total, size_t& holding);
-// the last requests passed to shfs for names in dir (of the last 512 requests, any age)
+// went straight to one disk count only for that one. window: the time this covers, for a
+// log line ("in the 30s before (writes: 2m)"); shorter when there were too many requests.
+std::vector<std::string> shfs_for(int b, size_t max, size_t& total, size_t& holding, std::string& window);
+// the last requests passed to shfs for names in dir (of those still kept, any age)
 std::vector<std::string> shfs_recent(const std::string& dir, size_t max);
 // the requests waiting 1 s or more for a disk, in /var/run/unwaked.inflight for Unspin (only its
 // pre-trace stable reads it; dropping it waits for Florian's word); those that reached a sleeping
@@ -328,4 +329,3 @@ std::vector<std::string> shfs_recent(const std::string& dir, size_t max);
 // (who sent them, what, which disk); stop removes the files if they are ours
 void inflight_start();
 void inflight_stop();
-std::string shfs_window();   // the time shfs_for covers, for a log line: "in the 30s before (writes: 2m)"
