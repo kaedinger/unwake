@@ -238,8 +238,8 @@ function keep_text($st, $peak_key, $window) {
     $n = (int)ceil($st[$peak_key] * 1.25);
     $step = max(100, 10 ** max(0, strlen((string)$n) - 2));   // two digits that count
     $n = min(max(1000, (int)(ceil($n / $step) * $step)), limit('log_keep_max') ?: 1000000);
-    return 'Recommended for this server: ' . number_format($n, 0, '', '') . ' (busiest ' . $window . ' since ' .
-           fmt_when($st['peak_since']) . ': ' . number_format($st[$peak_key]) . ')';
+    return 'Recommended for this server: ' . $n . ' (' . number_format($st[$peak_key]) . ' in the busiest ' . $window .
+           ' since ' . fmt_when($st['peak_since']) . ')';
 }
 
 // Status sections for the page and the poll: summary lines and detail tables (HTML).

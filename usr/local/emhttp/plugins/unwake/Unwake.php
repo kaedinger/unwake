@@ -268,20 +268,25 @@ if ($us_installed || $us_hint):
     <div class="uw-help">Deleting, renaming, linking, changing permissions, owner or times, and writing to a file or folder that is known to exist on exactly one disk. shfs looks for it on the other disks first, and so can wake them. <em>On their disk</em> sends these changes straight to that disk. A name on more than one disk, or not where Unwake expects it, still goes through shfs, and new files and folders are always placed by shfs. In shares that live on an SSD pool only, changes to existing files go to the pool either way. <?= default_note('CHANGE_PATH', $defaults) ?></div>
   </dd>
 
-  <dt class="uw-has-help" onclick="uwToggleHelp(this)">Return Freed RAM</dt>
-  <dd>
-    <?= choice('RETURN_RAM', $c['RETURN_RAM']) ?>
-    <div class="uw-help">Besides the folders, Unwake keeps an entry for every name the kernel currently holds an inode for. A backup or a media scan through /mnt/user makes that many, and the kernel lets go of them only when it needs the RAM. With Yes, Unwake hands the memory freed then back to the system (at most every <?= fmt_dur(limit('trim_every_s') * 1000) ?>, after at least <?= number_format(limit('trim_after_names')) ?> names). With No, it keeps it for the next backup, which then gets it a little faster; the status shows how much is kept. Handing it back costs a few milliseconds each time and doesn't slow anything else down. <?= default_note('RETURN_RAM', $defaults) ?></div>
-  </dd>
-
   <dt class="uw-has-help" onclick="uwToggleHelp(this)">Log Level</dt>
   <dd>
     <?= choice('LOG_LEVEL', $c['LOG_LEVEL']) ?>
     <div class="uw-help"><?= default_note('LOG_LEVEL', $defaults) ?></div>
   </dd>
 
-  <dt class="uw-has-help" onclick="uwToggleHelp(this)">Log Max Size</dt>
+  <dt>&nbsp;</dt>
   <dd>
+    <div class="uw-fold-line" onclick="uwFold('advanced')"><span id="uw-fold-caret-advanced">&#9656;</span> Advanced</div>
+  </dd>
+
+  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Return Freed RAM</dt>
+  <dd class="uw-fold-advanced" style="display:none;">
+    <?= choice('RETURN_RAM', $c['RETURN_RAM']) ?>
+    <div class="uw-help">Besides the folders, Unwake keeps an entry for every name the kernel currently holds an inode for. A backup or a media scan through /mnt/user makes that many, and the kernel lets go of them only when it needs the RAM. With Yes, Unwake hands the memory freed then back to the system (at most every <?= fmt_dur(limit('trim_every_s') * 1000) ?>, after at least <?= number_format(limit('trim_after_names')) ?> names). With No, it keeps it for the next backup, which then gets it a little faster; the status shows how much is kept. Handing it back costs a few milliseconds each time and doesn't slow anything else down. <?= default_note('RETURN_RAM', $defaults) ?></div>
+  </dd>
+
+  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Log Max Size</dt>
+  <dd class="uw-fold-advanced" style="display:none;">
     <div class="uw-row">
       <input type="number" id="uw_LOG_MAX_SIZE_MB" name="LOG_MAX_SIZE_MB" min="1" value="<?= htmlspecialchars($c['LOG_MAX_SIZE_MB']) ?>" style="width:6em">
       <span>MB</span>
@@ -290,8 +295,8 @@ if ($us_installed || $us_hint):
     <div class="uw-help">Largest size of the log file. When it grows past this, the oldest entries are cut away down to <em>Log Trim Size</em>. <strong>Default: <?= htmlspecialchars($defaults['LOG_MAX_SIZE_MB']) ?> MB.</strong></div>
   </dd>
 
-  <dt class="uw-has-help" onclick="uwToggleHelp(this)">Log Trim Size</dt>
-  <dd>
+  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Log Trim Size</dt>
+  <dd class="uw-fold-advanced" style="display:none;">
     <div class="uw-row">
       <input type="number" id="uw_LOG_TRIM_SIZE_MB" name="LOG_TRIM_SIZE_MB" min="1" value="<?= htmlspecialchars($c['LOG_TRIM_SIZE_MB']) ?>" style="width:6em">
       <span>MB</span>
@@ -300,11 +305,7 @@ if ($us_installed || $us_hint):
     <div class="uw-help">How much of the log is kept when it is cut: the newest entries, this many MB. Smaller than <em>Log Max Size</em>, so the log isn't cut again with every new entry. <strong>Default: <?= htmlspecialchars($defaults['LOG_TRIM_SIZE_MB']) ?> MB.</strong></div>
   </dd>
 
-  <dt>Advanced</dt>
-  <dd>
-    <div class="uw-fold-line" onclick="uwFold('advanced')"><span id="uw-fold-caret-advanced">&#9656;</span> Requests kept for the spin-up log</div>
-  </dd>
-  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Reads Kept</dt>
+  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Reads Kept for Spin-up Log</dt>
   <dd class="uw-fold-advanced" style="display:none;">
     <div class="uw-row">
       <input type="number" id="uw_LOG_KEEP_READS" name="LOG_KEEP_READS" min="<?= limit('log_keep_min') ?>" max="<?= limit('log_keep_max') ?>" value="<?= htmlspecialchars($c['LOG_KEEP_READS']) ?>" style="width:8em">
@@ -314,7 +315,7 @@ if ($us_installed || $us_hint):
     <div class="uw-muted uw-small uw-col-text" id="uw-keep-reads"><?= htmlspecialchars($view['keep_reads']) ?></div>
     <div class="uw-help">When a disk spins up, the log lists what Unwake passed on in the 30 seconds before. This is how many reads (listings, lookups, attributes, opened files) Unwake remembers for that. If more arrive in 30 seconds, the oldest ones are missing, and the log says how far back it goes. Each one takes about 200 bytes of RAM, only once it is used. The recommended value is the busiest 30 seconds since the running version started, plus a quarter; it is more reliable after a day or two. <strong>Default: <?= htmlspecialchars($defaults['LOG_KEEP_READS']) ?>.</strong></div>
   </dd>
-  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Writes Kept</dt>
+  <dt class="uw-has-help uw-fold-advanced" style="display:none;" onclick="uwToggleHelp(this)">Writes Kept for Spin-up Log</dt>
   <dd class="uw-fold-advanced" style="display:none;">
     <div class="uw-row">
       <input type="number" id="uw_LOG_KEEP_WRITES" name="LOG_KEEP_WRITES" min="<?= limit('log_keep_min') ?>" max="<?= limit('log_keep_max') ?>" value="<?= htmlspecialchars($c['LOG_KEEP_WRITES']) ?>" style="width:8em">
