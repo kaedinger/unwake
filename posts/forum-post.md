@@ -77,17 +77,19 @@ Activity log, an in-place update, stable and beta channel:
 
 ### Installation
 
-**Via Community Applications (recommended):** search for **Unwake** and click Install. (soon, still under CA review)
-
-**Manual:**
+On the *Plugins* page, tab *Install Plugin*, paste `https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg` and click Install. Or on the command line:
 
 ```
 plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg
 ```
 
+The Plugins page then offers updates as for any other plugin.
+
+**Not in Community Applications:** Unwake sits on top of `/mnt/user`, a core layer of Unraid, so CA can't list it. [Why, and what it means for you](https://github.com/kaedinger/unwake#why-unwake-isnt-in-community-applications).
+
 Then turn off Dynamix Cache Directories under *Settings → Folder Caching*, and enable Unwake under *Settings → Utilities → Unwake*. If Cache Directories left `vfs_cache_pressure` at a low value, the settings page offers to set it back to 100.
 
-**Stable and beta channel.** New features come out as betas first; every stable release reaches the beta channel too. The switch at the bottom right of the settings page shows the newest version on each channel. Unwake doesn't install anything itself: *Switch* shows the channel's URL, ready to copy, and opens *Plugins → Install Plugin*, where you install it. Settings stay when you switch; going back to stable, tick *Force Install* (your beta is usually newer). On the beta channel, CA doesn't list Unwake under *Installed Apps* and Fix Common Problems says it's *not known to Community Applications* - both only know the stable version; nothing is wrong. On the command line:
+**Stable and beta channel.** New features come out as betas first; every stable release reaches the beta channel too. The switch at the bottom right of the settings page shows the newest version on each channel. Unwake doesn't install anything itself: *Switch* shows the channel's URL, ready to copy, and opens *Plugins → Install Plugin*, where you install it. Settings stay when you switch; going back to stable, tick *Force Install* (your beta is usually newer). On the command line:
 
 ```
 plugin install https://raw.githubusercontent.com/kaedinger/unwake/channel/unwake.plg
