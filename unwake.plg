@@ -21,6 +21,7 @@
 
 <CHANGES>
 ### next
+- fix: on array stop, Unwake cut off whatever still used it 10 seconds after the stop began, or at once if Unwake had been stopped or restarted before; a VM, container or Samba client still using files lost them. It waits until VMs, Docker and Samba are down now
 - fix: on a busy server, "spun up - Unwake passed nothing" could be wrong: the log only kept the last 512 requests, which covered less than a second there; it keeps far more now, writes separately, and says when the time it covers is shorter than usual
 - ui: the channel switch no longer says that Community Applications knows the stable version; Unwake isn't in Community Applications, the README says why
 

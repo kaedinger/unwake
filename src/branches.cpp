@@ -7,6 +7,7 @@
 #include "unwaked.h"
 
 #include <condition_variable>
+#include <csignal>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -162,13 +163,22 @@ void spin_poll() {
 // seen during the start (before "Started") never count.
 bool array_stopping() {
     static bool seen_started = false;
-    if (!g_cfg.branch_args.empty()) return false;
+    if (!g_cfg.branch_args.empty() && g_cfg.var_ini == Config().var_ini) return false;   // tests bring their own
     auto ini = read_ini(g_cfg.var_ini);
     for (auto& r : ini) {
         auto it = r.second.find("fsState");
         if (it == r.second.end()) continue;
         if (it->second == "Started") { seen_started = true; return false; }
         return seen_started && (it->second == "Stopping" || it->second == "Stopped");
+    }
+    return false;
+}
+
+bool services_running() {
+    for (const char* p : {"/var/run/dockerd.pid", "/var/run/libvirt/libvirtd.pid"}) {
+        std::ifstream f(p);
+        pid_t pid = 0;
+        if (f >> pid && pid > 0 && kill(pid, 0) == 0) return true;
     }
     return false;
 }
