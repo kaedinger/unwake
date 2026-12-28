@@ -51,6 +51,7 @@ struct Config {
     std::string mountpoint = "/mnt/user";
     std::string disks_ini  = "/var/local/emhttp/disks.ini";
     std::string var_ini    = "/var/local/emhttp/var.ini";
+    std::string stop_hook  = "/usr/local/emhttp/plugins/unwake/event/unmounting_disks";   // sends SIGUSR1 on array stop
     std::string cfg_file   = "/boot/config/plugins/unwake/unwake.cfg";
     std::string defaults_file = "/usr/local/emhttp/plugins/unwake/unwake.cfg.default";   // every setting and its default
     std::string log_file   = "/var/log/unwake.log";
@@ -259,6 +260,7 @@ void  harvester_start();                 // also starts the verifier (verify.cpp
 void  harvester_stop();
 void  harvester_restart(int b);          // re-walk later (after a lost event)
 bool  array_stopping();                  // var.ini says the array is going down
+bool  services_running();                // Docker or libvirt still run (they stop before the disks are unmounted)
 void  apply_exclusions();                // effective excluded shares from config + share settings
 void  recompute_exclusions();            // SSD-pool-only shares: passed through unless an array disk holds them
 int pool_branch_of(const std::string& share);   // the pool a pool-only share is reached on directly, or -1
