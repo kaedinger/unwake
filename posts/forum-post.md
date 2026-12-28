@@ -30,7 +30,7 @@ Unwake runs `unwaked`, a FUSE daemon that sits **on top of** `/mnt/user` - shfs 
 
 - **shfs stays where it is.** Stopping Unwake takes it off `/mnt/user` at once; whatever still uses it keeps working until it lets go.
 - **If `unwaked` dies**, its supervisor takes the mount away immediately, so `/mnt/user` is plain shfs again, and restarts it.
-- **On array stop**, Unwake gets out of the way within 10 seconds.
+- **On array stop**, Unwake keeps serving VMs, Docker and Samba until they are down, then gets out of the way within a few seconds.
 - **Updates switch in place.** The running version hands its FUSE connection, its tree and every open file and folder to the new one. Containers, VMs, SMB clients and shells carry on without a restart; they see a pause of about a second. If the new version can't take over, the old one simply keeps running.
 
 #### File data and kernel passthrough
@@ -115,4 +115,4 @@ plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwa
 
 Unwake came out of Unspin's disk wake-up tracking - once it showed who woke the disks, most of the wake-ups turned out to be folder listings and name lookups that Cache Directories couldn't keep in memory. Unwake was designed and written with Claude Code, and tested on my own server.
 
-<sub>Current stable version when this post was written: 2026.12.22.30981</sub>
+<sub>Current stable version when this post was written: 2026.12.28.46622</sub>

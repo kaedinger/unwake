@@ -12,9 +12,11 @@
 // Stopping (SIGTERM): the worker detaches its mount (lazy unmount), so every new
 // access goes to shfs right away, and keeps serving whatever still uses it
 // (open files, a VM, containers started while it ran) until the last user is
-// gone. SIGUSR1 (array stop) does the same but gives up after 10 seconds and
-// aborts the connection, so Unraid can unmount shfs. A draining worker also
-// stops by itself when var.ini says the array is going down.
+// gone. It also detaches when var.ini says the array is going down; Docker, VMs
+// and Samba are still running then, so what they use stays served. SIGUSR1 (event
+// unmounting_disks, all of them are down) gives stragglers a few seconds and
+// aborts the connection, so Unraid can unmount shfs. A detached worker whose
+// plugin was removed gets no such signal: it waits until Docker and libvirt are gone.
 //
 // unwaked never calls libfuse's unmount: after the detach, the mount on top of
 // /mnt/user is shfs again, and that must never be touched.
@@ -346,12 +348,14 @@ static int worker() {
 
     // housekeeping: spin state, status file, signals, array stop, upgrade requests
     static constexpr int TICK_MS = 250;
-    static constexpr int64_t ARRAY_STOP_CUT_MS = 10000;   // array stop: what still uses a detached one is cut off
+    static constexpr int64_t CUT_MS = 3000;             // array stop, disks about to be unmounted: stragglers are cut off
+    static constexpr int64_t CUT_NO_HOOK_MS = 10000;    // the same without the event script (plugin removed)
     std::atomic<bool> loop_done{false};
     std::thread house([&] {
         thread_name("uw-house");
         std::string state = "running";
         int64_t detached_at = 0;
+        int64_t cut_from = 0;       // array stop: nobody needs this mount any more since then
         bool aborted = false;
         int tick = 0;
         auto every = [&](int ms) { return tick % (ms / TICK_MS) == 0; };
@@ -417,9 +421,12 @@ static int worker() {
                     tree_clear_all();
                 }
             }
-            if (detached_at && !aborted && (_sig_array || stopping_array) && now_ms() - detached_at > ARRAY_STOP_CUT_MS) {
-                // array stop: Unraid must be able to unmount shfs; cut the stragglers off
-                log_warn("Still in use 10s after detaching - closing the connection for the array stop");
+            bool no_hook = !_sig_array && stopping_array && access(g_cfg.stop_hook.c_str(), F_OK) != 0;
+            if (!_sig_array && !(no_hook && !services_running())) cut_from = 0;
+            else if (!cut_from) cut_from = now_ms();
+            if (detached_at && !aborted && cut_from && now_ms() - cut_from > (_sig_array ? CUT_MS : CUT_NO_HOOK_MS)) {
+                // Unraid must be able to unmount shfs; cut the stragglers off
+                log_warn("Still in use while the disks are being unmounted - closing the connection for the array stop");
                 char p[128];
                 snprintf(p, sizeof p, "/sys/fs/fuse/connections/%u/abort", mine.minor);
                 int fd = open(p, O_WRONLY);
@@ -722,6 +729,7 @@ int main(int argc, char** argv) {
         else if (a == "--run-dir") g_cfg.run_dir = keep(val());
         else if (a == "--disks-ini") g_cfg.disks_ini = keep(val());
         else if (a == "--var-ini") g_cfg.var_ini = keep(val());
+        else if (a == "--stop-hook") g_cfg.stop_hook = keep(val());
         else if (a == "--branch") g_cfg.branch_args.push_back(keep(val()));
         else if (a == "--shares-dir") g_cfg.shares_dir = keep(val());
         else if (a == "--no-supervisor") supervise = false;

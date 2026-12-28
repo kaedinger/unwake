@@ -88,7 +88,7 @@ Measured on the author's server (1.4 million names): 376 MB before the nightly b
 - **In-place updates** - same mount, same open files; containers and VMs don't notice
 - **Shares in RAM** - every share listed with a tick box; SSD-pool-only shares are detected and go straight to their pool, unless an array disk still holds parts of them
 - **Spin-up diagnostics** - when a disk spins up, the log lists what Unwake passed to shfs that could have reached that disk
-- **Safe by design** - if `unwaked` dies, the supervisor takes its mount away at once, so `/mnt/user` is plain shfs again, and restarts it; on array stop, Unwake gets out of the way within 10 seconds
+- **Safe by design** - if `unwaked` dies, the supervisor takes its mount away at once, so `/mnt/user` is plain shfs again, and restarts it; on array stop, Unwake keeps serving VMs, Docker and Samba until they are down, then gets out of the way within a few seconds
 - **Diagnostics in one file** - `rc.unwake diag`, and `rc.unwake users` names whatever still uses an older instance
 - **Live log viewer** - repeated entries folded
 
@@ -179,7 +179,7 @@ What this means for you:
 ```bash
 /etc/rc.d/rc.unwake start
 /etc/rc.d/rc.unwake stop              # take it off /mnt/user; what still uses it keeps working until it lets go
-/etc/rc.d/rc.unwake stop --array      # same, but cut off after 10 s (array stop)
+/etc/rc.d/rc.unwake stop --array      # same, but cut off after 3 s (array stop)
 /etc/rc.d/rc.unwake restart           # switch in place when possible, else stop and start
 /etc/rc.d/rc.unwake restart --fresh   # always stop and start
 /etc/rc.d/rc.unwake upgrade           # switch to the installed binary in place (the plugin does this after an update)

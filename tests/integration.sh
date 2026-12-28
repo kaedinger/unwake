@@ -971,6 +971,39 @@ for _ in $(seq 1 30); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.2; done
 check "old one exits, new one keeps its ready file and mount" bash -c "! kill -0 $OLD 2>/dev/null && test -f '$T/run/ready' && test \"\$(cat '$T/run/ready')\" = $NEWW && test \"$(top_fstype)\" = fuse.unwake"
 kill "$SUP"; wait "$SUP" 2>/dev/null
 
+say "array stop: what still uses Unwake is served until the disks are unmounted"
+# 1: detached before, event script there; 2: the same, but the plugin was removed (no script)
+printf '[var]\nfsState="Started"\n' > "$T/var.ini"
+touch "$T/stop-hook"
+stop_pid=(); stop_fd=()
+for n in 1 2; do
+    hook="$T/stop-hook"; [ $n = 2 ] && hook="$T/no-such-hook"
+    mkdir -p "$T/run-stop$n"
+    "$BIN" --mountpoint "$T/mnt/user" --config "$T/unwake.cfg" --defaults "$DEFAULTS" --log "$T/unwake-stop$n.log" --verify-log "$T/verify-stop.log" \
+           --run-dir "$T/run-stop$n" --shares-dir "$T/shares" --var-ini "$T/var.ini" --stop-hook "$hook" --branch "disk1=$T/mnt/disk1" & stop_pid[$n]=$!
+    for _ in $(seq 1 50); do [ -f "$T/run-stop$n/ready" ] && break; sleep 0.2; done
+    sleep 0.6      # it has seen "Started"
+    exec {fd}< "$T/mnt/user/media/shows/inband.txt"; stop_fd[$n]=$fd
+    kill "${stop_pid[$n]}"
+    for _ in $(seq 1 50); do [ "$(top_fstype)" = fuse.mergerfs ] && break; sleep 0.1; done
+done
+stop_reads() { stat -L "/proc/$$/fd/${stop_fd[$1]}" >/dev/null 2>&1 && python3 -c 'import os,sys; os.pread(int(sys.argv[1]), 16, 0)' "${stop_fd[$1]}" 2>/dev/null; }
+check "both detached ones serve their open file" eval 'stop_reads 1 && stop_reads 2'
+printf '[var]\nfsState="Stopping"\n' > "$T/var.ini"
+sleep 5
+check "without the event script: still served 5 s into the stop" kill -0 "${stop_pid[2]}"
+sleep 7
+check "with it: still served 12 s into the stop" eval 'kill -0 ${stop_pid[1]} && stop_reads 1'
+for _ in $(seq 1 20); do kill -0 "${stop_pid[2]}" 2>/dev/null || break; sleep 0.2; done
+check "without the event script: cut off after 10 s" bash -c "! kill -0 ${stop_pid[2]} 2>/dev/null && grep -q 'closing the connection for the array stop' '$T/unwake-stop2.log'"
+kill -USR1 "${stop_pid[1]}"
+sleep 1
+check "the event script's signal: a moment for stragglers" kill -0 "${stop_pid[1]}"
+for _ in $(seq 1 30); do kill -0 "${stop_pid[1]}" 2>/dev/null || break; sleep 0.2; done
+check "then cut off" bash -c "! kill -0 ${stop_pid[1]} 2>/dev/null && grep -q 'closing the connection for the array stop' '$T/unwake-stop1.log'"
+for n in 1 2; do fd=${stop_fd[$n]}; exec {fd}<&-; done
+wait "${stop_pid[@]}" 2>/dev/null
+
 say "crash: the supervisor takes the dead mount away"
 start_unwake
 kill -9 "$(worker_pid)"
