@@ -39,9 +39,27 @@ static constexpr uint64_t FUSE_UNKNOWN_INO = 0xffffffff;
 // ---------------------------------------------------------------------------
 struct ShfsReq { int64_t ms; const char* op; std::string rel, to, note; Mask mask; std::string who; };
 static std::mutex _req_mu;
-static std::vector<ShfsReq> _reqs;      // ring
-static size_t _req_next = 0;
-static constexpr size_t REQ_RING = 512;
+// Two rings: a busy server sends hundreds of reads a second, which must not push out the
+// writes (they count for longer). lost: the time of the newest request pushed out.
+struct ReqRing {
+    size_t cap;
+    std::vector<ShfsReq> v = {};
+    size_t next = 0;
+    int64_t lost = 0;
+    void put(ShfsReq&& r) {
+        if (v.size() < cap) v.push_back(std::move(r));
+        else { lost = std::max(lost, v[next].ms); v[next] = std::move(r); }
+        next = (next + 1) % cap;
+    }
+};
+#if UNWAKE_TEST_HOOKS
+static constexpr size_t REQ_READS = 512;     // small enough for a test to fill
+#else
+static constexpr size_t REQ_READS = 32768;   // 30 s at 1000 a second; about 7 MB when full
+#endif
+static constexpr size_t REQ_WRITES = 8192;
+static constexpr size_t REQ_RING_OLD = 512;  // versions up to 2026.12.22 kept one ring of this size
+static ReqRing _reads{REQ_READS}, _writes{REQ_WRITES};
 static constexpr int64_t REQ_WINDOW = 30000, REQ_WINDOW_WRITE = 120000;   // what a spin-up names
 static constexpr size_t XATTR_BUF = 65536;   // the most a name list or value can be (XATTR_LIST_MAX, XATTR_SIZE_MAX)
 
@@ -165,6 +183,13 @@ static std::string by() {
     return w.empty() ? std::string() : " [" + w + "]";
 }
 
+static bool is_write(const char* op) {
+    static const char* w[] = {"setattr", "mkdir", "rmdir", "unlink", "rename", "create", "mknod", "symlink",
+                              "link", "setxattr", "removexattr", "open (write)"};
+    for (auto x : w) if (!strcmp(op, x)) return true;
+    return false;
+}
+
 void note_shfs(const char* op, const std::string& rel, const std::string& to, const std::string& note, Mask mask) {
     std::string who = g_debug ? caller_name(t_caller) : std::string();
     if (g_debug)
@@ -177,9 +202,7 @@ void note_shfs(const char* op, const std::string& rel, const std::string& to, co
     asleep_note(op, mask, rel, to);
     std::lock_guard<std::mutex> l(_req_mu);
     ShfsReq r{now_ms(), op, rel, to, note, mask, std::move(who)};
-    if (_reqs.size() < REQ_RING) _reqs.push_back(std::move(r));
-    else _reqs[_req_next] = std::move(r);
-    _req_next = (_req_next + 1) % REQ_RING;
+    (is_write(op) ? _writes : _reads).put(std::move(r));
 }
 
 // The request on this thread is about to wait on a disk: list it for Unspin now, before the
@@ -191,13 +214,6 @@ static void slot_disk(const char* op, const std::string& rel, Mask mask) {
         if (s->busy) { s->disk = true; s->note_op = op; s->rel = rel; s->to.clear(); s->mask = mask; }
     }
     asleep_note(op, mask, rel, {});
-}
-
-static bool is_write(const char* op) {
-    static const char* w[] = {"setattr", "mkdir", "rmdir", "unlink", "rename", "create", "mknod", "symlink",
-                              "link", "setxattr", "removexattr", "open (write)"};
-    for (auto x : w) if (!strcmp(op, x)) return true;
-    return false;
 }
 
 // Disks shfs may touch for a name in dir: the ones holding dir. Walks down while the
@@ -237,17 +253,24 @@ static Mask shfs_disks(const char* op, const std::string& rel, const std::string
     return m;
 }
 
-std::string shfs_window() {
-    return "in the " + fmt_secs(REQ_WINDOW / 1000) + " before (writes: " + fmt_secs(REQ_WINDOW_WRITE / 1000) + ")";
+// "30s", or less if requests from that time were already pushed out of the ring
+static std::string req_covers(const ReqRing& q, int64_t now, int64_t window, bool& cut) {
+    int64_t t = now - q.lost;
+    if (t >= window) return fmt_secs(window / 1000);
+    cut = true;
+    return t < 1000 ? std::string("less than 1s") : fmt_secs(t / 1000);
 }
 
-std::vector<std::string> shfs_for(int b, size_t max, size_t& total, size_t& holding) {
+std::vector<std::string> shfs_for(int b, size_t max, size_t& total, size_t& holding, std::string& window) {
     std::vector<ShfsReq> v;
     auto now = now_ms();
     {
         std::lock_guard<std::mutex> l(_req_mu);
-        for (auto& r : _reqs)
-            if (r.ms >= now - (is_write(r.op) ? REQ_WINDOW_WRITE : REQ_WINDOW)) v.push_back(r);
+        for (auto& r : _reads.v) if (r.ms >= now - REQ_WINDOW) v.push_back(r);
+        for (auto& r : _writes.v) if (r.ms >= now - REQ_WINDOW_WRITE) v.push_back(r);
+        bool cut = false;
+        auto rd = req_covers(_reads, now, REQ_WINDOW, cut), wr = req_covers(_writes, now, REQ_WINDOW_WRITE, cut);
+        window = "in the " + rd + " before (writes: " + wr + (cut ? "; too many requests to list older ones" : "") + ")";
     }
     std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.ms < b.ms; });
     Mask want = g_tree.per_branch && b >= 0 ? bit(b) : ~Mask(0);
@@ -277,8 +300,11 @@ std::vector<std::string> shfs_recent(const std::string& dir, size_t max) {
     std::vector<ShfsReq> v;
     {
         std::lock_guard<std::mutex> l(_req_mu);
-        for (auto& r : _reqs)
-            if (path_dir(r.rel) == dir || r.rel == dir || (!r.to.empty() && path_dir(r.to) == dir)) v.push_back(r);
+        for (auto* q : {&_reads, &_writes})
+            for (auto& r : q->v) {
+                if (r.to.empty() && r.rel.compare(0, dir.size(), dir)) continue;   // most: not below dir
+                if (path_dir(r.rel) == dir || r.rel == dir || (!r.to.empty() && path_dir(r.to) == dir)) v.push_back(r);
+            }
     }
     std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.ms < b.ms; });
     std::vector<std::string> out;
@@ -2192,11 +2218,12 @@ void fs_handover_out(HoWriter& w) {
         w.u64(c->load());
     {
         std::lock_guard<std::mutex> l(_req_mu);
-        w.u64(_reqs.size());
-        for (size_t i = 0; i < _reqs.size(); i++) {   // oldest first
-            auto& q = _reqs[(_req_next + i) % _reqs.size()];
-            w.i64(q.ms); w.str(q.op); w.str(q.rel); w.str(q.to); w.str(q.note); w.u64(q.mask);
-        }
+        w.u64(_reads.v.size() + _writes.v.size());
+        for (auto* r : {&_reads, &_writes})
+            for (size_t i = 0; i < r->v.size(); i++) {   // oldest first
+                auto& q = r->v[(r->next + i) % r->v.size()];
+                w.i64(q.ms); w.str(q.op); w.str(q.rel); w.str(q.to); w.str(q.note); w.u64(q.mask);
+            }
     }
 }
 
@@ -2276,15 +2303,19 @@ void fs_handover_in(HoReader& r) {
         c->store(r.u64());
     {
         std::lock_guard<std::mutex> l(_req_mu);
-        _reqs.clear();
-        _req_next = 0;
+        for (auto* q : {&_reads, &_writes}) { q->v.clear(); q->next = 0; q->lost = 0; }
         uint64_t n = r.u64();
+        int64_t oldest = 0;
         for (uint64_t i = 0; i < n; i++) {
             ShfsReq q;
             q.ms = r.i64(); q.op = intern_op(r.str()); q.rel = r.str(); q.to = r.str(); q.note = r.str(); q.mask = r.u64();
-            if (_reqs.size() < REQ_RING) _reqs.push_back(std::move(q));
+            if (!oldest || q.ms < oldest) oldest = q.ms;
+            (is_write(q.op) ? _writes : _reads).put(std::move(q));
         }
-        _req_next = _reqs.size() % REQ_RING;
+        // What the other side had pushed out isn't in the hand-over: a full ring did, up to its oldest
+        if (n == REQ_RING_OLD) _reads.lost = _writes.lost = oldest;
+        for (auto* q : {&_reads, &_writes})
+            if (q->v.size() == q->cap) q->lost = std::max(q->lost, q->v[q->next].ms);
     }
 }
 
