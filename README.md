@@ -96,17 +96,19 @@ Measured on the author's server (1.4 million names): 376 MB before the nightly b
 
 ## Installation
 
-### Via Community Applications (recommended)
+On the Plugins page, tab *Install Plugin*, paste this URL and click Install:
 
-1. Install the **Community Applications** plugin
-2. Search for **Unwake**
-3. Click Install
+```
+https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg
+```
 
-### Manual
+Or on the command line:
 
 ```bash
 plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg
 ```
+
+The Plugins page then offers updates as for any other plugin. Unwake isn't in Community Applications; [here is why](#why-unwake-isnt-in-community-applications).
 
 Settings under *Settings → Utilities → Unwake*.
 
@@ -121,14 +123,28 @@ New features come out as betas first; every stable fix reaches the beta channel 
 
 The settings page's *Switch* button shows this with the URL ready to copy, and opens that tab. From then on, the Plugins page offers updates from that channel. Settings stay across a switch; going back to stable drops those that only exist in the beta.
 
-On the beta channel, Community Applications doesn't list Unwake under *Installed Apps*, and Fix Common Problems warns that it's *not known to Community Applications*: CA only knows the stable version. Both are harmless; manage Unwake on the Plugins page.
-
 On the command line (`forced` installs the same or an older version):
 
 ```bash
 plugin install https://raw.githubusercontent.com/kaedinger/unwake/channel/unwake.plg
 plugin install https://github.com/kaedinger/unwake/releases/latest/download/unwake.plg forced
 ```
+
+### Why Unwake isn't in Community Applications
+
+Unwake was submitted to Community Applications (CA) and [turned down](https://github.com/kaedinger/unwake/issues/7) because of where it sits: on top of `/mnt/user`, a core layer of Unraid. No change to the code can fix that. shfs itself wakes the disks, so Unwake has to answer before a request gets there.
+
+The concerns are fair, and you should know them before you install it:
+
+- **Your shares go through it.** While Unwake is on, nearly all access to `/mnt/user` passes a daemon that Unraid didn't build and can't support. A bug there can affect access to your files, not just a settings page.
+- **It depends on Unraid's internals.** Unwake has to match how shfs treats exclusive shares, pool-only shares and the Mover. That isn't a fixed interface, and an Unraid update can change it.
+
+What this means for you:
+
+- **Report problems here**, as an [issue](https://github.com/kaedinger/unwake/issues) or in the [forum thread](https://forums.unraid.net/topic/201382-plugin-unwake-directory-caching-for-unraid-user-shares/), not to Unraid. If something is wrong with a user share, turn Unwake off and try again first: `/mnt/user` is then plain shfs.
+- **Before a major Unraid update**, check the *tested with* badge at the top. You can turn Unwake off for the update and on again afterwards.
+- **You can leave at any time.** Your files stay on the disks as Unraid put them; Unwake has no format of its own. Turn it off or remove it, and everything works as before.
+- **Fix Common Problems** warns that Unwake is *not known to Community Applications*. That's expected and harmless.
 
 ---
 
