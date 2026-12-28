@@ -12,6 +12,7 @@
 // that disk directly (DATA_PATH=direct), skipping shfs.
 #include "unwaked.h"
 
+#include <deque>
 #include <cstring>
 #include <fstream>
 #include <dirent.h>
@@ -39,28 +40,39 @@ static constexpr uint64_t FUSE_UNKNOWN_INO = 0xffffffff;
 // ---------------------------------------------------------------------------
 struct ShfsReq { int64_t ms; const char* op; std::string rel, to, note; Mask mask; std::string who; };
 static std::mutex _req_mu;
-// Two rings: a busy server sends hundreds of reads a second, which must not push out the
-// writes (they count for longer). lost: the time of the newest request pushed out.
-struct ReqRing {
-    size_t cap;
-    std::vector<ShfsReq> v = {};
-    size_t next = 0;
+// Reads and writes apart: a busy server sends hundreds of reads a second, which must not
+// push out the writes (they count for longer). How many of each are kept: LOG_KEEP_READS,
+// LOG_KEEP_WRITES. lost: the time of the newest request pushed out.
+struct ReqLog {
+    std::atomic<long>& cap;
+    std::deque<ShfsReq> v = {};
     int64_t lost = 0;
     void put(ShfsReq&& r) {
-        if (v.size() < cap) v.push_back(std::move(r));
-        else { lost = std::max(lost, v[next].ms); v[next] = std::move(r); }
-        next = (next + 1) % cap;
+        v.push_back(std::move(r));
+        for (size_t n = (size_t)std::max(1L, cap.load()); v.size() > n; v.pop_front()) lost = std::max(lost, v.front().ms);
     }
 };
-#if UNWAKE_TEST_HOOKS
-static constexpr size_t REQ_READS = 512;     // small enough for a test to fill
-#else
-static constexpr size_t REQ_READS = 32768;   // 30 s at 1000 a second; about 7 MB when full
-#endif
-static constexpr size_t REQ_WRITES = 8192;
-static constexpr size_t REQ_RING_OLD = 512;  // versions up to 2026.12.22 kept one ring of this size
-static ReqRing _reads{REQ_READS}, _writes{REQ_WRITES};
+// The most requests that came within a window, for the settings page's recommended values:
+// one count per second, and their running sum
+struct ReqPeak {
+    std::vector<uint32_t> per_s;
+    int64_t at = 0;            // the second counted last
+    uint64_t sum = 0, peak = 0;
+    explicit ReqPeak(int64_t window_ms) : per_s((size_t)(window_ms / 1000 + 1)) {}
+    void count(int64_t ms) {
+        int64_t s = ms / 1000, n = (int64_t)per_s.size();
+        if (s > at) {
+            for (int64_t k = std::max(at + 1, s - n + 1); k <= s; k++) { sum -= per_s[k % n]; per_s[k % n] = 0; }
+            at = s;
+        }
+        per_s[at % n]++;       // the clock set back: counts for the last second
+        peak = std::max(peak, ++sum);
+    }
+};
+static constexpr size_t REQ_RING_OLD = 512;  // versions up to 2026.12.22 kept the last 512, reads and writes together
+static ReqLog _reads{g_cfg.log_keep_reads}, _writes{g_cfg.log_keep_writes};
 static constexpr int64_t REQ_WINDOW = 30000, REQ_WINDOW_WRITE = 120000;   // what a spin-up names
+static ReqPeak _reads_peak{REQ_WINDOW}, _writes_peak{REQ_WINDOW_WRITE};
 static constexpr size_t XATTR_BUF = 65536;   // the most a name list or value can be (XATTR_LIST_MAX, XATTR_SIZE_MAX)
 
 // Who sent the request being handled on this thread (FUSE gives the caller's thread id),
@@ -202,7 +214,9 @@ void note_shfs(const char* op, const std::string& rel, const std::string& to, co
     asleep_note(op, mask, rel, to);
     std::lock_guard<std::mutex> l(_req_mu);
     ShfsReq r{now_ms(), op, rel, to, note, mask, std::move(who)};
-    (is_write(op) ? _writes : _reads).put(std::move(r));
+    bool w = is_write(op);
+    (w ? _writes_peak : _reads_peak).count(r.ms);
+    (w ? _writes : _reads).put(std::move(r));
 }
 
 // The request on this thread is about to wait on a disk: list it for Unspin now, before the
@@ -253,12 +267,18 @@ static Mask shfs_disks(const char* op, const std::string& rel, const std::string
     return m;
 }
 
-// "30s", or less if requests from that time were already pushed out of the ring
-static std::string req_covers(const ReqRing& q, int64_t now, int64_t window, bool& cut) {
+// "30s", or less if requests from that time were already pushed out
+static std::string req_covers(const ReqLog& q, int64_t now, int64_t window, bool& cut) {
     int64_t t = now - q.lost;
     if (t >= window) return fmt_secs(window / 1000);
     cut = true;
     return t < 1000 ? std::string("less than 1s") : fmt_secs(t / 1000);
+}
+
+void shfs_peaks(uint64_t& reads, uint64_t& writes) {
+    std::lock_guard<std::mutex> l(_req_mu);
+    reads = _reads_peak.peak;
+    writes = _writes_peak.peak;
 }
 
 std::vector<std::string> shfs_for(int b, size_t max, size_t& total, size_t& holding, std::string& window) {
@@ -2319,8 +2339,7 @@ void fs_handover_out(HoWriter& w) {
         std::lock_guard<std::mutex> l(_req_mu);
         w.u64(_reads.v.size() + _writes.v.size());
         for (auto* r : {&_reads, &_writes})
-            for (size_t i = 0; i < r->v.size(); i++) {   // oldest first
-                auto& q = r->v[(r->next + i) % r->v.size()];
+            for (auto& q : r->v) {   // oldest first
                 w.i64(q.ms); w.str(q.op); w.str(q.rel); w.str(q.to); w.str(q.note); w.u64(q.mask);
             }
     }
@@ -2402,7 +2421,7 @@ void fs_handover_in(HoReader& r) {
         c->store(r.u64());
     {
         std::lock_guard<std::mutex> l(_req_mu);
-        for (auto* q : {&_reads, &_writes}) { q->v.clear(); q->next = 0; q->lost = 0; }
+        for (auto* q : {&_reads, &_writes}) { q->v.clear(); q->lost = 0; }
         uint64_t n = r.u64();
         int64_t oldest = 0;
         for (uint64_t i = 0; i < n; i++) {
@@ -2411,10 +2430,10 @@ void fs_handover_in(HoReader& r) {
             if (!oldest || q.ms < oldest) oldest = q.ms;
             (is_write(q.op) ? _writes : _reads).put(std::move(q));
         }
-        // What the other side had pushed out isn't in the hand-over: a full ring did, up to its oldest
+        // What the other side had pushed out isn't in the hand-over: a full one did, up to its oldest
         if (n == REQ_RING_OLD) _reads.lost = _writes.lost = oldest;
         for (auto* q : {&_reads, &_writes})
-            if (q->v.size() == q->cap) q->lost = std::max(q->lost, q->v[q->next].ms);
+            if (!q->v.empty() && (long)q->v.size() >= q->cap) q->lost = std::max(q->lost, q->v.front().ms);
     }
 }
 

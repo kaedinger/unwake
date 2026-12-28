@@ -162,6 +162,8 @@ What this means for you:
 | `LOG_LEVEL` | `info` | `info` or `debug` |
 | `LOG_MAX_SIZE_MB` | `16` | The log is cut once it grows past this |
 | `LOG_TRIM_SIZE_MB` | `2` | How much of the newest log is kept when it's cut |
+| `LOG_KEEP_READS` | `32768` | Reads kept in RAM to list in the log when a disk spins up (it lists those of the 30 seconds before); `100` to `1000000`, about 200 bytes each. *Advanced* on the settings page, with a recommended value for your server |
+| `LOG_KEEP_WRITES` | `8192` | The same for writes (listed for 2 minutes) |
 | `VERIFY` *(hidden)* | `yes` | Run the verifier (see *Verifier*). `no` turns it off; a beta always verifies |
 | `VERIFY_RATE` *(hidden)* | `50` | Folders per second and disk the verifier checks (at least `1`) |
 | `VERIFY_INTERVAL` *(hidden)* | `86400` | Seconds from the end of a disk's pass to its next one (`0`: right away) |

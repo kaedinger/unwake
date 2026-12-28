@@ -770,16 +770,17 @@ check "an invalid saved value: reported, the default used" \
 check "and the other settings still reloaded" test "$(grep -c 'Settings reloaded' "$T/unwake.log")" -gt "$n0"
 sed -i 's/^LOG_LEVEL=.*/LOG_LEVEL="debug"/' "$T/unwake.cfg"; kill -HUP "$SUP"; sleep 1
 # the settings page asks unwaked what a settings file means (unwaked --page-info)
-printf 'LOG_LEVEL="loud"\nLOG_MAX_SIZE_MB="4"\nLOG_TRIM_SIZE_MB="8"\n' > "$T/page.cfg"
+printf 'LOG_KEEP_WRITES="5"\nLOG_LEVEL="loud"\nLOG_MAX_SIZE_MB="4"\nLOG_TRIM_SIZE_MB="8"\n' > "$T/page.cfg"
 pi=$("$BIN" --page-info --config "$T/page.cfg" --defaults "$DEFAULTS" --shares-dir "$T/shares" \
            --branch "cache=$T/mnt/cache,ssd" --branch "disk1=$T/mnt/disk1" --branch "disk2=$T/mnt/disk2" --run-dir "$T/run2")
 pij() { python3 -c "import json,sys; d=json.loads(sys.argv[2]); print(eval(sys.argv[1]))" "$1" "$pi"; }
 echo "  page-info: $pi" | cut -c1-300
-check "page-info: an invalid value as the default, with the warning" test "$(pij "d['settings']['LOG_LEVEL']")" = info -a "$(pij "len(d['warnings'])")" = 1
+check "page-info: an invalid value as the default, with the warning" test "$(pij "d['settings']['LOG_LEVEL']")" = info -a "$(pij "len(d['warnings'])")" = 2
+check "page-info: a number out of its range as the default" test "$(pij "d['settings']['LOG_KEEP_WRITES']")" = 8192
 check "page-info: the trim size fitted below the max size" test "$(pij "d['settings']['LOG_TRIM_SIZE_MB']")" = 2
 check "page-info: a setting not saved has its default" test "$(pij "d['settings']['VERIFY_RATE']")" = "$(grep -o '^VERIFY_RATE="[0-9]*"' "$DEFAULTS" | grep -o '[0-9]*')"
 check "page-info: the SSD-pool-only shares, by their settings" test "$(pij "','.join(d['pool_only'])")" = "appdata,docs,excl"
-check "page-info: the limits the help texts name" test "$(pij "sorted(d['limits'])")" = "['trim_after_names', 'trim_every_s', 'verify_confirm_s']"
+check "page-info: the limits the help texts name" test "$(pij "sorted(d['limits'])")" = "['log_keep_max', 'log_keep_min', 'trim_after_names', 'trim_every_s', 'verify_confirm_s']"
 check "page-info writes no run files" test ! -e "$T/run2"
 mkdir -p "$T/run2"
 "$BIN" --no-supervisor --mountpoint "$T/mnt/user" --config "$T/unwake.cfg" --defaults "$T/no-such-file" \
@@ -825,7 +826,8 @@ echo "$msg" | sed 's/^/  log: /'
 check "spin-up names the rename on that disk, marked as its folder" grep -q "rename media/movies/disk2-only/$f2 .*(folder on disk2)" <<<"$msg"
 # shfs looks every path up on every disk: the other one is listed too, without the mark
 check "the one on another disk is listed without that mark" bash -c 'grep "disk1-only" <<<"$1" | grep -qv "(folder on disk2)"' _ "$msg"
-# more reads than the log keeps (512 in a test build): the write before them stays listed
+# more reads than the log keeps: the write before them stays listed
+printf 'LOG_KEEP_READS="500"\n' >> "$T/unwake.cfg"; kill -HUP "$SUP"; sleep 1
 echo disk2 > "$T/run/test-spundown"; sleep 2.5
 mv "$T/mnt/user/media/movies/disk2-only/$f2.r" "$T/mnt/user/media/movies/disk2-only/$f2"
 for i in $(seq 1 700); do read -r _ < "$T/mnt/user/media/movies/disk1-only/$f1.r"; done
@@ -835,6 +837,9 @@ msg=$(tail -n +"$last" "$T/unwake.log" | awk 'NR==1||/^    /{print;next}{exit}')
 echo "$msg" | sed 's/^/  log: /'
 check "many reads don't push a write out of the spin-up's list" grep -q "rename media/movies/disk2-only/$f2.r .*(folder on disk2)" <<<"$msg"
 check "and the log says the time the reads cover is shorter" grep -q "(writes: 2m; too many requests to list older ones)" <<<"$msg"
+sleep 2.5; p=$(stat_json "d['reads_peak']"); w=$(stat_json "d['writes_peak']")
+check "status: the busiest 30 s of reads, all of them counted ($p; writes $w)" test "$p" -ge 700 -a "$w" -ge 1 -a "$w" -lt "$p"
+sed -i '/^LOG_KEEP_READS/d' "$T/unwake.cfg"; kill -HUP "$SUP"; sleep 1
 
 say "in-place upgrade: same mount, open files, bind mounts, tree and events carry over"
 mkdir -p "$T/mnt/disk1/media/big"

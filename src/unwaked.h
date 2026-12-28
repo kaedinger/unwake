@@ -76,9 +76,12 @@ struct Config {
     std::atomic<long> verify_interval{0};   // VERIFY_INTERVAL: seconds from the end of a pass to the next
     long        log_max_mb   = 1;           // LOG_MAX_SIZE_MB
     long        log_trim_mb  = 1;           // LOG_TRIM_SIZE_MB
+    std::atomic<long> log_keep_reads{1};    // LOG_KEEP_READS, LOG_KEEP_WRITES: requests kept to explain a spin-up
+    std::atomic<long> log_keep_writes{1};
     std::unordered_map<std::string, std::string> in_effect;   // every setting as in use (unwaked --page-info)
 };
 extern Config g_cfg;
+static constexpr long LOG_KEEP_MIN = 100, LOG_KEEP_MAX = 1000000;   // LOG_KEEP_*: about 200 bytes each
 // false: unwake.cfg.default missing or broken - nothing changed. warn: what to log
 bool load_config(std::vector<std::string>& warn);
 std::string trim(const std::string& s);
@@ -321,6 +324,8 @@ void note_shfs(const char* op, const std::string& rel, const std::string& to = {
 // went straight to one disk count only for that one. window: the time this covers, for a
 // log line ("in the 30s before (writes: 2m)"); shorter when there were too many requests.
 std::vector<std::string> shfs_for(int b, size_t max, size_t& total, size_t& holding, std::string& window);
+// the most requests that came within the time shfs_for covers (reads 30 s, writes 2 min), since this process started
+void shfs_peaks(uint64_t& reads, uint64_t& writes);
 // the last requests passed to shfs for names in dir (of those still kept, any age)
 std::vector<std::string> shfs_recent(const std::string& dir, size_t max);
 // the requests waiting 1 s or more for a disk, in /var/run/unwaked.inflight for Unspin (only its

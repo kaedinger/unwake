@@ -1,6 +1,7 @@
 // util.cpp - logging, config and small helpers
 #include "unwaked.h"
 
+#include <climits>
 #include <algorithm>
 #include <fstream>
 #include <optional>
@@ -289,12 +290,13 @@ struct Settings {
         effective[key] = v ? first : second;
         return v;
     }
-    long number(const char* key, long min) {
-        std::string valid = "a number of at least " + std::to_string(min);
-        long v = get(key, valid.c_str(), [min](const std::string& v) {
+    long number(const char* key, long min, long max = LONG_MAX) {
+        std::string valid = max == LONG_MAX ? "a number of at least " + std::to_string(min)
+                                            : "a number from " + std::to_string(min) + " to " + std::to_string(max);
+        long v = get(key, valid.c_str(), [min, max](const std::string& v) {
             char* end = nullptr;
             long n = strtol(v.c_str(), &end, 10);
-            return !v.empty() && !*end && n >= min ? std::optional<long>(n) : std::nullopt;
+            return !v.empty() && !*end && n >= min && n <= max ? std::optional<long>(n) : std::nullopt;
         });
         effective[key] = std::to_string(v);
         return v;
@@ -330,6 +332,8 @@ bool load_config(std::vector<std::string>& warn) {
     auto included    = s.list("INCLUDED_SHARES");
     long log_max     = s.number("LOG_MAX_SIZE_MB", 1);
     long log_trim    = s.number("LOG_TRIM_SIZE_MB", 1);
+    long keep_reads  = s.number("LOG_KEEP_READS", LOG_KEEP_MIN, LOG_KEEP_MAX);
+    long keep_writes = s.number("LOG_KEEP_WRITES", LOG_KEEP_MIN, LOG_KEEP_MAX);
     s.yesno("COMPANION_LABEL");   // the settings page's Unspin pill: checked here, used there
     s.yesno("COMPANION_HINT");
     if (!s.ok) return false;
@@ -349,6 +353,8 @@ bool load_config(std::vector<std::string>& warn) {
     g_cfg.included_explicit = included;
     g_cfg.log_max_mb = log_max;
     g_cfg.log_trim_mb = log_trim;
+    g_cfg.log_keep_reads = keep_reads;
+    g_cfg.log_keep_writes = keep_writes;
     g_cfg.in_effect = s.effective;
     g_debug = debug;
     return true;
